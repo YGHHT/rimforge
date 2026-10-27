@@ -80,12 +80,12 @@
             <td class="text-text-subtle">{{ key.last_used_at ? formatTime(key.last_used_at) : '从未' }}</td>
             <td class="text-right">
               <button v-if="key.active" type="button" class="text-accent-danger underline" @click="revoke(key)">吊销</button>
-              <span v-else class="text-text-disabled">已吊销</span>
+              <span v-else class="text-text-disabled">已吊销{{ revokedRemain(key) > 0 ? ` · ${revokedRemain(key)}s 后移除` : '' }}</span>
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="text-xs text-text-subtle">尚无客户端密钥。创建后客户端凭密钥连接；未创建密钥时服务允许匿名只读。</p>
+      <p v-else class="text-xs text-text-subtle">尚无客户端密钥。创建后客户端凭密钥连接；未创建密钥时服务允许匿名只读。吊销的密钥 60 秒后自动删除。</p>
     </section>
 
     <!-- 客户端配置片段 -->
@@ -136,7 +136,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 
@@ -147,12 +147,46 @@ const createdKey = ref('')
 const newKeyName = ref('')
 const newKeyScope = ref('read')
 
+// 吊销倒计时：每秒跳动，归零后刷新列表（后端在这次访问里物理删除过期密钥）
+const nowTick = ref(0)
+let tickTimer = null
+let refreshingExpired = false
+
 onMounted(async () => {
   await modStore.mcpRefreshStatus()
   port.value = modStore.mcp.port || 18971
   await modStore.mcpListKeys()
   await modStore.getAudit()
+  tickTimer = setInterval(() => {
+    nowTick.value = Math.floor(Date.now() / 1000)
+    void maybeRefreshExpired()
+  }, 1000)
 })
+
+onBeforeUnmount(() => {
+  if (tickTimer) clearInterval(tickTimer)
+})
+
+const REVOKED_TTL_SECONDS = 60
+
+function revokedRemain(key) {
+  void nowTick.value
+  if (!key?.revoked_at) return 0
+  const elapsed = (Date.now() - Date.parse(key.revoked_at)) / 1000
+  return Math.max(0, Math.ceil(REVOKED_TTL_SECONDS - elapsed))
+}
+
+async function maybeRefreshExpired() {
+  if (refreshingExpired) return
+  const expired = keys.value.some((key) => !key.active && revokedRemain(key) <= 0)
+  if (!expired) return
+  refreshingExpired = true
+  try {
+    await modStore.mcpListKeys()
+  } finally {
+    refreshingExpired = false
+  }
+}
 
 const running = computed(() => !!modStore.mcp.running)
 const keys = computed(() => modStore.mcpKeys)

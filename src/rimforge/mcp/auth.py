@@ -22,9 +22,34 @@ _SCRYPT_R = 8
 _SCRYPT_P = 1
 _KEY_BYTES = 32
 
+# 已吊销密钥的保留期：给 UI 一段确认时间，过期后任何一次访问都会物理删除。
+REVOKED_TTL_SECONDS = 60
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _revoked_age_seconds(iso: str, now: datetime) -> float:
+    """Age of a revocation timestamp; unparseable values return negative and are kept."""
+    try:
+        revoked = datetime.fromisoformat(iso)
+    except ValueError:
+        return -1.0
+    if revoked.tzinfo is None:
+        revoked = revoked.replace(tzinfo=UTC)
+    return (now - revoked).total_seconds()
+
+
+def _purge_expired(keys: list[ClientKey], now: datetime) -> tuple[list[ClientKey], bool]:
+    kept: list[ClientKey] = []
+    changed = False
+    for key in keys:
+        if key.revoked_at is not None and _revoked_age_seconds(key.revoked_at, now) >= REVOKED_TTL_SECONDS:
+            changed = True
+            continue
+        kept.append(key)
+    return kept, changed
 
 
 def _hash_key(plaintext: str, salt: bytes) -> str:
@@ -91,6 +116,14 @@ class KeyStore:
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
+    def _purged(self) -> list[ClientKey]:
+        """Load keys, dropping revoked entries past the TTL; persists the cleanup."""
+        keys = self._load()
+        kept, changed = _purge_expired(keys, datetime.now(UTC))
+        if changed:
+            self._save(kept)
+        return kept
+
     def create(
         self,
         name: str,
@@ -113,7 +146,7 @@ class KeyStore:
             created_at=_utc_now(),
         )
         if store:
-            keys = self._load()
+            keys = self._purged()
             keys.append(key)
             self._save(keys)
         return key, plaintext
@@ -122,20 +155,20 @@ class KeyStore:
         """Return the matching active key, or None."""
         if not plaintext:
             return None
-        for key in self._load():
+        for key in self._purged():
             if not key.active:
                 continue
             candidate = _hash_key(plaintext, bytes.fromhex(key.salt))
             if hmac.compare_digest(candidate, key.key_hash):
                 key.last_used_at = _utc_now()
-                keys = [key if item.id == key.id else item for item in self._load()]
+                keys = [key if item.id == key.id else item for item in self._purged()]
                 self._save(keys)
                 return key
         return None
 
     def revoke(self, key_id: str) -> bool:
-        """Mark a key as revoked."""
-        keys = self._load()
+        """Mark a key as revoked; it is physically deleted REVOKED_TTL_SECONDS later."""
+        keys = self._purged()
         changed = False
         for key in keys:
             if key.id == key_id and key.active:
@@ -146,4 +179,4 @@ class KeyStore:
         return changed
 
     def list(self) -> list[ClientKey]:
-        return self._load()
+        return self._purged()
