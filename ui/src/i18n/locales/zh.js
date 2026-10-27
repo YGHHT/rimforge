@@ -20,7 +20,6 @@ export default {
     mcpBadge: 'MCP',
     launch: '启动游戏',
     guide: '引导',
-    ai: 'AI 控制台',
     filesearch: '文件搜索',
     transfer: '传输',
     texture: '贴图优化',
@@ -122,7 +121,6 @@ export default {
       paths: '路径',
       instances: '环境',
       sorting: '排序',
-      ai: 'AI',
       mcp: 'MCP',
       advanced: '高级',
       about: '关于',
@@ -130,7 +128,7 @@ export default {
     general: {
       language: '语言',
       checkUpdate: '启动时检查软件更新（待接入）',
-      autoScan: '启动时自动扫描模组目录（待接入）',
+      autoScan: '启动时自动扫描模组目录',
     },
     appearance: {
       fontSize: '界面字号',
@@ -171,9 +169,6 @@ export default {
       ruleEditor: '规则编辑器',
       ruleEditorDesc: '管理内置 / 社区 / 用户规则（loadAfter、loadBefore、incompatibleWith），修改后参与排序与冲突检测。',
       openEditor: '打开规则编辑器',
-    },
-    ai: {
-      desc: 'RimForge 不内置 AI 服务。外部 AI（Claude、Cherry Studio 等）通过 MCP 连接 RimForge：读取模组报错与排序，或在授权后修改排序。密钥、作用域与客户端配置见 MCP 标签页。',
     },
     advanced: {
       dataDir: '数据目录',

@@ -17,7 +17,6 @@ export const PAGES = [
   { id: 'filesearch', label: '文件搜索', group: 'data', icon: 'search' },
   { id: 'data', label: '数据', group: 'data', icon: 'database' },
   // 系统
-  { id: 'ai', label: 'AI 控制台', group: 'system', icon: 'bot' },
   { id: 'tools', label: '工具', group: 'system', icon: 'wrench' },
   { id: 'settings', label: '设置', group: 'system', icon: 'settings' },
   { id: 'guide', label: '引导', group: 'system', icon: 'compass' },
@@ -32,6 +31,7 @@ export const PAGE_GROUPS = [
 
 const FONT_KEY = 'rimforge.fontPx'
 const LOCALE_KEY = 'rimforge.locale'
+const THEME_KEY = 'rimforge.theme'
 
 function loadFontPx() {
   try {
@@ -51,6 +51,15 @@ function loadLocale() {
   }
 }
 
+function loadTheme() {
+  try {
+    const value = localStorage.getItem(THEME_KEY)
+    return value === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
 export const useUiStore = defineStore('ui', {
   state: () => ({
     activePage: 'sorting',
@@ -59,6 +68,7 @@ export const useUiStore = defineStore('ui', {
     selectedModId: null,
     fontPx: loadFontPx(),
     locale: loadLocale(),
+    theme: loadTheme(),
     paletteOpen: false,
     diffOpen: false,
     issuesOpen: false,
@@ -111,6 +121,19 @@ export const useUiStore = defineStore('ui', {
       this.locale = locale
       try {
         localStorage.setItem(LOCALE_KEY, locale)
+      } catch {
+        /* 无持久化环境时仅当前会话生效 */
+      }
+    },
+    applyTheme() {
+      document.documentElement.classList.toggle('light', this.theme === 'light')
+    },
+    setTheme(theme) {
+      if (theme !== 'dark' && theme !== 'light') return
+      this.theme = theme
+      this.applyTheme()
+      try {
+        localStorage.setItem(THEME_KEY, theme)
       } catch {
         /* 无持久化环境时仅当前会话生效 */
       }

@@ -186,7 +186,6 @@ const pageJumps = [
   { page: 'filesearch', label: '文件搜索', desc: '内容搜索工作台' },
   { page: 'rules', label: '规则', desc: '三层规则编辑器与冲突面板' },
   { page: 'transfer', label: '传输', desc: '清单六格式导入导出' },
-  { page: 'ai', label: 'AI 控制台', desc: 'MCP 配对与审计' },
 ]
 
 const activeTool = ref('settings')

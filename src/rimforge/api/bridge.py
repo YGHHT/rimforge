@@ -234,7 +234,11 @@ class Bridge:
         )
         self.active_instance_id = str(self.get_setting("active_instance", default_instance.id))
         if self.mode == "real":
-            threading.Thread(target=self._background_scan, name="rimforge-scan", daemon=True).start()
+            if self.get_setting("auto_scan", True):
+                threading.Thread(target=self._background_scan, name="rimforge-scan", daemon=True).start()
+            else:
+                # 用户关闭启动扫描：保持空库就绪，等排序页手动 rescan
+                self.scan_state = "ready"
 
     def _background_scan(self) -> None:
         """Initial scan off the UI thread; never clobbers an order saved meanwhile."""

@@ -28,12 +28,17 @@
             </select>
           </div>
           <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
-            <input type="checkbox" disabled class="accent-[rgb(224,139,62)]" />
+            <input type="checkbox" disabled class="accent-accent-primary" />
             启动时检查软件更新（待接入）
           </label>
           <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
-            <input type="checkbox" disabled class="accent-[rgb(224,139,62)]" />
-            启动时自动扫描模组目录（待接入）
+            <input
+              type="checkbox"
+              class="accent-accent-primary"
+              :checked="modStore.settings?.auto_scan !== false"
+              @change="modStore.saveSetting('auto_scan', $event.target.checked)"
+            />
+            {{ t('settings.general.autoScan') }}
           </label>
         </div>
 
@@ -58,8 +63,23 @@
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">主题</p>
             <div class="flex gap-1">
-              <span class="rounded-md bg-accent-primary/15 px-2.5 py-1 text-[0.65rem] font-bold text-accent-primary">深色</span>
-              <span class="rounded-md bg-bg-inset px-2.5 py-1 text-[0.65rem] text-text-disabled">浅色（待接入）</span>
+              <button
+                type="button"
+                class="rounded-md px-2.5 py-1 text-[0.65rem] font-bold"
+                :class="ui.theme === 'dark'
+                  ? 'bg-accent-primary/15 text-accent-primary'
+                  : 'bg-bg-inset text-text-dim hover:bg-bg-hover hover:text-text-main'"
+                @click="ui.setTheme('dark')"
+              >深色</button>
+              <button
+                type="button"
+                class="rounded-md px-2.5 py-1 text-[0.65rem] font-bold"
+                :class="ui.theme === 'light'
+                  ? 'bg-accent-primary/15 text-accent-primary'
+                  : 'bg-bg-inset text-text-dim hover:bg-bg-hover hover:text-text-main'"
+                @click="ui.setTheme('light')"
+              >浅色</button>
+              <span class="ml-2 self-center text-[0.65rem] text-text-subtle">实时生效，重启后保持</span>
             </div>
           </div>
           <p class="rounded-md border border-border-base bg-bg-muted p-3 text-[0.65rem] leading-4 text-text-subtle">
@@ -132,15 +152,6 @@
           <InstancesPanel />
         </div>
 
-        <!-- AI -->
-        <div v-else-if="ui.settingsTab === 'ai'">
-          <div class="rounded-md border border-border-base bg-bg-muted p-3 text-xs leading-5 text-text-dim">
-            RimForge 不内置 AI 服务。外部 AI（Claude、Cherry Studio 等）通过 <span class="font-bold text-accent-primary">MCP</span> 连接 RimForge：
-            读取模组报错与排序，或在授权后修改排序。密钥、作用域与客户端配置见
-            <button type="button" class="text-accent-primary underline underline-offset-2" @click="ui.settingsTab = 'mcp'">MCP 标签页</button>。
-          </div>
-        </div>
-
         <!-- 高级 -->
         <div v-else-if="ui.settingsTab === 'advanced'" class="space-y-2 text-xs">
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
@@ -150,7 +161,7 @@
           <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
             <input
               type="checkbox"
-              class="accent-[rgb(224,139,62)]"
+              class="accent-accent-primary"
               :checked="!!modStore.settings?.debug"
               @change="modStore.saveSetting('debug', $event.target.checked)"
             />
@@ -249,7 +260,6 @@ const tabs = computed(() => [
   { id: 'paths', label: t('settings.tabs.paths') },
   { id: 'instances', label: t('settings.tabs.instances') },
   { id: 'sorting', label: t('settings.tabs.sorting') },
-  { id: 'ai', label: t('settings.tabs.ai') },
   { id: 'mcp', label: t('settings.tabs.mcp') },
   { id: 'advanced', label: t('settings.tabs.advanced') },
   { id: 'about', label: t('settings.tabs.about') },

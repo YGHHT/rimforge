@@ -20,7 +20,6 @@ export default {
     mcpBadge: 'MCP',
     launch: 'Launch Game',
     guide: 'Guide',
-    ai: 'AI Console',
     filesearch: 'File Search',
     transfer: 'Transfer',
     texture: 'Textures',
@@ -122,7 +121,6 @@ export default {
       paths: 'Paths',
       instances: 'Environments',
       sorting: 'Sorting',
-      ai: 'AI',
       mcp: 'MCP',
       advanced: 'Advanced',
       about: 'About',
@@ -130,7 +128,7 @@ export default {
     general: {
       language: 'Language',
       checkUpdate: 'Check for updates on startup (coming soon)',
-      autoScan: 'Auto scan mod directories on startup (coming soon)',
+      autoScan: 'Auto scan mod directories on startup',
     },
     appearance: {
       fontSize: 'Font size',
@@ -171,9 +169,6 @@ export default {
       ruleEditor: 'Rule editor',
       ruleEditorDesc: 'Manage built-in/community/user rules (loadAfter, loadBefore, incompatibleWith). Changes affect sorting and conflict detection.',
       openEditor: 'Open rule editor',
-    },
-    ai: {
-      desc: 'RimForge has no built-in AI. External AI (Claude, Cherry Studio, etc.) connects via MCP: read errors and sorting, or modify sorting when authorized. See MCP tab for keys, scopes and client snippets.',
     },
     advanced: {
       dataDir: 'Data directory',

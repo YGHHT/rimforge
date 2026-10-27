@@ -38,7 +38,6 @@ import DataPage from './pages/DataPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import RulesPage from './pages/RulesPage.vue'
 import WorkspacePage from './pages/WorkspacePage.vue'
-import AiConsolePage from './pages/AiConsolePage.vue'
 import FileSearchPage from './pages/FileSearchPage.vue'
 import ResiduePage from './pages/ResiduePage.vue'
 import SupplementPage from './pages/SupplementPage.vue'
@@ -63,7 +62,6 @@ const PAGE_COMPONENTS = {
   transfer: TransferPage,
   filesearch: FileSearchPage,
   data: DataPage,
-  ai: AiConsolePage,
   tools: ToolsPage,
   settings: SettingsPage,
   guide: GuidePage,
@@ -117,6 +115,7 @@ function onKeydown(event) {
 
 onMounted(() => {
   ui.applyFontPx()
+  ui.applyTheme()
   window.addEventListener('keydown', onKeydown)
   // 设置持久化：本地 localStorage 立即生效，后端 settings.json 负责跨重装保持。
   modStore.loadSettings().then(() => {
@@ -124,6 +123,8 @@ onMounted(() => {
     if (saved >= 16 && saved <= 24 && saved !== ui.fontPx) ui.setFontPx(saved)
     const savedLocale = modStore.settings?.locale
     if (savedLocale === 'zh' || savedLocale === 'en') ui.setLocale(savedLocale)
+    const savedTheme = modStore.settings?.theme
+    if (savedTheme === 'dark' || savedTheme === 'light') ui.setTheme(savedTheme)
   })
   // 首次安装：未检测到游戏时自动弹出路径配置（主页）
   modStore.loadMeta().then(() => {
@@ -140,6 +141,13 @@ watch(
   () => ui.fontPx,
   (px) => {
     void modStore.saveSetting('font_px', px)
+  }
+)
+
+watch(
+  () => ui.theme,
+  (theme) => {
+    void modStore.saveSetting('theme', theme)
   }
 )
 

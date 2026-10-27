@@ -9,7 +9,7 @@
     <button
       type="button"
       class="ml-auto flex items-center gap-1 hover:text-text-main"
-      title="MCP 运行状态（点击打开 AI 控制台）"
+      title="MCP 运行状态（点击打开 MCP 设置）"
       @click="openMcp"
     >
       <span class="inline-block size-2 rounded-full" :class="mcpRunning ? 'bg-accent-success animate-pulse' : 'bg-text-disabled'"></span>
@@ -28,7 +28,7 @@ const ui = useUiStore()
 const modStore = useModStore()
 const t = inject('t', (k) => k)
 
-// 真实数据源与顶栏/AI 控制台一致（modStore.mcp），并轻量轮询保持准确
+// 真实数据源与顶栏/设置 MCP 标签一致（modStore.mcp），并轻量轮询保持准确
 const mcpRunning = computed(() => !!modStore.mcp?.running)
 const mcpPort = computed(() => modStore.mcp?.port || 18971)
 
@@ -42,6 +42,7 @@ onBeforeUnmount(() => {
 })
 
 function openMcp() {
-  ui.navigate('ai')
+  ui.settingsTab = 'mcp'
+  ui.navigate('settings')
 }
 </script>

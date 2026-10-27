@@ -60,13 +60,13 @@
     </button>
     <div class="h-6 w-px bg-border-base"></div>
 
-    <!-- MCP 徽标：点击跳 AI 控制台 -->
+    <!-- MCP 徽标：点击跳设置 MCP 标签 -->
     <button
       type="button"
       class="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold"
       :class="mcpRunning ? 'text-accent-success' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
-      :title="mcpRunning ? `MCP 服务运行中 :${mcpPort}（点击管理）` : 'MCP 未启动（点击去 AI 控制台）'"
-      @click="ui.navigate('ai')"
+      :title="mcpRunning ? `MCP 服务运行中 :${mcpPort}（点击管理）` : 'MCP 未启动（点击去 MCP 设置）'"
+      @click="ui.settingsTab = 'mcp'; ui.navigate('settings')"
     >
       <span class="inline-block size-1.5 rounded-full" :class="mcpRunning ? 'bg-accent-success animate-pulse' : 'bg-text-disabled'"></span>
       MCP

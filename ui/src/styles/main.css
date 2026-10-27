@@ -28,6 +28,36 @@
   --color-accent-cool: rgb(91, 157, 212);
 }
 
+/* 浅色主题：语义变量在 html.light 上覆写，工具类引用的是 var()，全站自动切换。
+   色相与深色一致（暖纸底 + 五色语义色），仅加深文字与强调色保证对比度。 */
+html.light {
+  --color-bg-deep: #f2f0ea;
+  --color-bg-surface: #fbfaf7;
+  --color-bg-elevated: #ffffff;
+  --color-bg-muted: #edebe4;
+  --color-bg-inset: #e3e0d8;
+  --color-bg-hover: rgba(20, 22, 26, 0.05);
+  --color-bg-active: rgba(20, 22, 26, 0.09);
+
+  --color-text-main: #26282e;
+  --color-text-dim: #5b5750;
+  --color-text-subtle: #87827a;
+  --color-text-disabled: rgba(91, 87, 80, 0.45);
+
+  --color-border-base: rgba(20, 22, 26, 0.12);
+  --color-border-strong: rgba(20, 22, 26, 0.24);
+
+  --color-accent-primary: rgb(196, 116, 38);
+  --color-on-accent-primary: #14161a;
+  --color-accent-success: rgb(88, 138, 68);
+  --color-on-accent-success: #14161a;
+  --color-accent-warn: rgb(170, 124, 32);
+  --color-on-accent-warn: #14161a;
+  --color-accent-danger: rgb(202, 58, 62);
+  --color-on-accent-danger: #14161a;
+  --color-accent-cool: rgb(44, 112, 175);
+}
+
 /* Base font scale: everything is rem-based, so this single value scales the
    whole UI. 用户可在 设置 → 外观 中调整（16–22px）。 */
 html {

@@ -15,7 +15,7 @@
         <button
           v-if="card.action"
           class="mt-2 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover"
-          @click="ui.navigate(card.action)"
+          @click="go(card)"
         >
           {{ card.actionLabel }}
         </button>
@@ -44,7 +44,7 @@
     }
   }
 }</pre>
-      <p class="mt-1.5 text-[0.65rem] text-text-subtle">在 AI 控制台签发配对 key 后填入；Claude Code 可直接 <code>claude mcp add rimforge -- rimforge serve-mcp</code>。</p>
+      <p class="mt-1.5 text-[0.65rem] text-text-subtle">在设置的 MCP 标签页签发配对 key 后填入；Claude Code 可直接 <code>claude mcp add rimforge -- rimforge serve-mcp</code>。</p>
     </div>
   </div>
 </template>
@@ -54,10 +54,15 @@ import { useUiStore } from '../stores/ui'
 
 const ui = useUiStore()
 
+function go(card) {
+  if (card.tab) ui.settingsTab = card.tab
+  ui.navigate(card.action)
+}
+
 const cards = [
   { title: '检测游戏路径', body: '首次运行会自动定位 RimWorld 本体、配置与工坊目录；也可在设置页手动指定。', action: 'settings', actionLabel: '打开设置' },
   { title: '扫描模组', body: 'RimForge 在后台扫描本地与工坊模组，解析 About.xml 的依赖与排序规则。', action: 'inventory', actionLabel: '查看模组' },
   { title: '整理加载顺序', body: '在排序页拖拽调整，或用拓扑排序一键整理；保存前自动创建快照，可随时回滚。', action: 'sorting', actionLabel: '去排序' },
-  { title: '连接外部 AI', body: '在 AI 控制台启动 MCP 服务并签发配对 key，让 Claude 等助手读取报错并给出排序建议。', action: 'ai', actionLabel: '打开控制台' },
+  { title: '连接外部 AI', body: '在设置的 MCP 标签页启动服务并签发配对 key，让 Claude 等助手读取报错并给出排序建议。', action: 'settings', tab: 'mcp', actionLabel: '打开 MCP 设置' },
 ]
 </script>
