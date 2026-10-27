@@ -37,7 +37,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     print(f"rimforge {__version__}")
     print(f"python   {sys.version.split()[0]}")
     print(f"root     {root}")
-    for module in ("pydantic", "mcp", "webview", "peewee", "litellm"):
+    for module in ("pydantic", "mcp", "webview"):
         status = "ok" if _has_module(module) else "missing"
         print(f"  {module:10s} {status}")
     print(f"data dir {root / 'data'}")
