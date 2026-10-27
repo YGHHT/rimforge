@@ -1,0 +1,551 @@
+import { defineStore } from 'pinia'
+import { call } from '../lib/bridge'
+import { toast } from '../lib/toast'
+
+let scanTimer = null
+
+export const useModStore = defineStore('mods', {
+  state: () => ({
+    activeIds: [],
+    activeMods: [],
+    lastLoadedIds: [],
+    inactiveMods: [],
+    live: false, // true when data came from the pywebview bridge
+    issues: [],
+    sortWarnings: [],
+    snapshots: [],
+    logFiles: [],
+    logBlocks: [],
+    errorSummary: {},
+    meta: {},
+    mcp: {},
+    mcpKeys: [],
+    settings: {},
+    userRules: [],
+    instances: [],
+    activeInstanceId: null,
+    tempIds: [],
+    groups: [],
+    workshopItems: [],
+    collections: [],
+    audit: [],
+    undoStack: [],
+    redoStack: [],
+  }),
+  getters: {
+    modNameMap: (state) => {
+      const map = {}
+      for (const mod of state.activeMods) map[mod.packageId] = mod.name
+      for (const mod of state.inactiveMods) map[mod.packageId] = mod.name
+      return map
+    },
+    isLive: (state) => state.meta?.mode === 'real',
+    isScanning: (state) => state.meta?.scan_state === 'scanning',
+  },
+  actions: {
+    orderedMods(ids) {
+      const pool = new Map()
+      for (const mod of this.activeMods) pool.set(mod.packageId, mod)
+      for (const mod of this.inactiveMods) pool.set(mod.packageId, mod)
+      return ids.map((pid) => pool.get(pid) || { packageId: pid, name: pid })
+    },
+    setMods(mods, activeIds, options = {}) {
+      if (options.record !== false) {
+        this.undoStack.push([...this.activeIds])
+        if (this.undoStack.length > 50) this.undoStack.shift()
+        this.redoStack = []
+      }
+      this.activeMods = mods
+      this.activeIds = activeIds
+    },
+    undo() {
+      const previous = this.undoStack.pop()
+      if (!previous) {
+        toast.info('没有可撤销的操作')
+        return
+      }
+      this.redoStack.push([...this.activeIds])
+      this.setMods(this.orderedMods(previous), previous, { record: false })
+      toast.success('已撤销')
+    },
+    redo() {
+      const next = this.redoStack.pop()
+      if (!next) {
+        toast.info('没有可重做的操作')
+        return
+      }
+      this.undoStack.push([...this.activeIds])
+      this.setMods(this.orderedMods(next), next, { record: false })
+      toast.success('已重做')
+    },
+    async loadWorkspace() {
+      const res = await call('get_workspace')
+      if (res && res.items) {
+        this.activeMods = res.items
+        this.activeIds = res.items.map((item) => item.packageId)
+        this.lastLoadedIds = [...this.activeIds]
+        this.live = true
+      }
+      const inactive = await call('get_inactive_mods')
+      if (inactive?.items) this.inactiveMods = inactive.items
+      const meta = await call('get_meta')
+      if (meta) this.meta = meta
+      if (this.meta?.temp_ids) this.tempIds = this.meta.temp_ids
+      await this.loadGroups()
+      if (this.meta?.scan_state === 'scanning') this.watchScan()
+    },
+    watchScan() {
+      if (scanTimer) return
+      scanTimer = setInterval(async () => {
+        const meta = await call('get_meta')
+        if (meta) this.meta = meta
+        if (meta?.scan_state !== 'scanning') {
+          clearInterval(scanTimer)
+          scanTimer = null
+          await this.loadWorkspace()
+          await this.loadIssues()
+          toast.success('模组扫描完成')
+        }
+      }, 800)
+    },
+    async rescan() {
+      const res = await call('rescan')
+      if (res?.ok) {
+        toast.success(`扫描完成：${res.mods} 个模组，启用 ${res.active} 个${res.broken ? `，${res.broken} 个无法解析` : ''}`)
+        await this.loadWorkspace()
+        await this.loadIssues()
+      } else if (res?.error) {
+        toast.error(`扫描失败：${res.error.message}`)
+      }
+      return res
+    },
+    async loadMeta() {
+      const meta = await call('get_meta')
+      if (meta) this.meta = meta
+      return meta
+    },
+    async getModPreview(packageId) {
+      return call('get_mod_preview', packageId)
+    },
+    async applyPaths(overrides) {
+      const res = await call('apply_paths', overrides)
+      if (res?.ok) {
+        toast.success('路径已保存并生效')
+        await this.loadWorkspace()
+        await this.loadIssues()
+        await this.loadSnapshots()
+        await this.loadInstances()
+      } else if (res?.error) {
+        toast.error(res.error.message)
+      }
+      return res
+    },
+    async launchGame() {
+      const res = await call('launch_game')
+      if (res?.ok) toast.success('RimWorld 已启动')
+      else if (res?.error) toast.error(`启动失败：${res.error.message}`)
+      return res
+    },
+    async exportOrder(format) {
+      const res = await call('export_order', format)
+      if (res?.text !== undefined) {
+        try {
+          await navigator.clipboard.writeText(res.text)
+          toast.success(`已复制 ${res.count} 项（${format} 格式）`)
+        } catch {
+          toast.warning('复制失败，但内容已生成')
+        }
+      }
+      return res
+    },
+    async importOrder(text) {
+      const res = await call('import_order', text)
+      if (res?.ok) {
+        await this.loadWorkspace()
+        toast.success(`已应用 ${res.applied} 项${res.unknown?.length ? `，${res.unknown.length} 项未知已跳过` : ''}`)
+      } else if (res?.error) {
+        toast.error(`导入失败：${res.error.message}`)
+      }
+      return res
+    },
+    resetOrder() {
+      this.setMods(this.orderedMods(this.lastLoadedIds), [...this.lastLoadedIds])
+      this.sortWarnings = []
+    },
+    disableMod(packageId, beforeId = null) {
+      if (!this.activeIds.includes(packageId)) return
+      const mod = this.activeMods.find((item) => item.packageId === packageId)
+      const ids = this.activeIds.filter((id) => id !== packageId)
+      this.setMods(this.orderedMods(ids), ids)
+      if (mod) {
+        const list = this.inactiveMods.filter((item) => item.packageId !== packageId)
+        const index = beforeId ? list.findIndex((item) => item.packageId === beforeId) : -1
+        if (index >= 0) list.splice(index, 0, mod)
+        else list.push(mod)
+        this.inactiveMods = list
+      }
+      if (mod) toast.success(`「${mod.name}」已停用，保存后生效`)
+    },
+    enableMod(packageId) {
+      this.enableModAt(packageId, null)
+    },
+    enableModAt(packageId, beforeId) {
+      const mod = this.inactiveMods.find((item) => item.packageId === packageId)
+      if (!mod) return
+      this.inactiveMods = this.inactiveMods.filter((item) => item.packageId !== packageId)
+      const ids = [...this.activeIds]
+      const index = beforeId ? ids.indexOf(beforeId) : -1
+      if (index >= 0) ids.splice(index, 0, packageId)
+      else ids.push(packageId)
+      this.setMods(this.orderedMods(ids), ids)
+      toast.success(`「${mod.name}」已启用，位置 #${ids.indexOf(packageId) + 1}`)
+    },
+    // 列表内拖动：把 packageId 移到 beforeId 之前；beforeId 为空表示移到末尾。
+    moveActiveBefore(packageId, beforeId) {
+      const from = this.activeIds.indexOf(packageId)
+      if (from < 0) return
+      const ids = [...this.activeIds]
+      ids.splice(from, 1)
+      const index = beforeId ? ids.indexOf(beforeId) : -1
+      if (index >= 0) ids.splice(index, 0, packageId)
+      else ids.push(packageId)
+      if (ids.join('|') === this.activeIds.join('|')) return
+      this.setMods(this.orderedMods(ids), ids)
+    },
+    // 停用列表只影响显示顺序，不写入 ModsConfig。
+    reorderInactive(packageId, beforeId) {
+      const from = this.inactiveMods.findIndex((item) => item.packageId === packageId)
+      if (from < 0) return
+      const list = [...this.inactiveMods]
+      const [item] = list.splice(from, 1)
+      const index = beforeId ? list.findIndex((mod) => mod.packageId === beforeId) : -1
+      if (index >= 0) list.splice(index, 0, item)
+      else list.push(item)
+      this.inactiveMods = list
+    },
+    async autoSort() {
+      const res = await call('auto_sort')
+      if (res && res.sorted_ids) {
+        this.setMods(this.orderedMods(res.sorted_ids), res.sorted_ids)
+        this.sortWarnings = Array.isArray(res.warnings) ? res.warnings : []
+        const moved = res.sorted_ids.length
+        const warnings = this.sortWarnings.length
+        toast.success(`自动排序完成：${moved} 个模组${warnings ? `，${warnings} 条警告` : ''}`)
+      }
+      return res
+    },
+    async applySort() {
+      const res = await call('apply_sort', this.activeIds)
+      if (res?.ok) {
+        this.lastLoadedIds = [...this.activeIds]
+        await this.loadWorkspace()
+        await this.loadSnapshots()
+        toast.success(`已保存并创建快照 ${res.snapshot_id || ''}`)
+      } else if (res?.error) {
+        toast.error(`保存失败：${res.error.message || res.error.code}`)
+      }
+      return res
+    },
+    async restoreSnapshot(snapshotId) {
+      const res = await call('restore_snapshot', snapshotId)
+      if (res?.ok) {
+        await this.loadWorkspace()
+        await this.loadSnapshots()
+        toast.success(`已恢复快照（当前态已备份为 ${res.safety_snapshot_id || '安全快照'}）`)
+      } else if (res?.error) {
+        toast.error(`恢复失败：${res.error.message || res.error.code}`)
+      }
+      return res
+    },
+    async loadIssues() {
+      const res = await call('get_issues')
+      if (Array.isArray(res)) this.issues = res
+    },
+    async loadSnapshots() {
+      const res = await call('list_snapshots')
+      if (res?.items) this.snapshots = res.items
+    },
+    async loadLogs() {
+      const files = await call('get_log_files')
+      if (Array.isArray(files)) this.logFiles = files
+    },
+    async readLogBlocks(file, levels = []) {
+      const res = await call('read_log_blocks', file, levels)
+      if (res?.items) this.logBlocks = res.items
+    },
+    async loadErrorSummary(file) {
+      const res = await call('get_error_summary', file)
+      if (res) this.errorSummary = res
+    },
+    async mcpRefreshStatus() {
+      const res = await call('mcp_status')
+      if (res) this.mcp = res
+      return res
+    },
+    async mcpStart(port) {
+      const res = await call('mcp_start_service', port)
+      if (res?.ok) toast.success(`MCP 服务已启动：http://127.0.0.1:${res.port}/mcp`)
+      else if (res?.error) toast.error(`启动失败：${res.error.message}`)
+      await this.mcpRefreshStatus()
+      return res
+    },
+    async mcpStop() {
+      const res = await call('mcp_stop_service')
+      if (res?.ok) toast.success('MCP 服务已停止')
+      await this.mcpRefreshStatus()
+      return res
+    },
+    async mcpListKeys() {
+      const res = await call('mcp_list_keys')
+      if (res?.items) this.mcpKeys = res.items
+      return res
+    },
+    async mcpCreateKey(name, scope) {
+      const res = await call('mcp_create_key', name, scope)
+      if (res?.ok) {
+        toast.success(`已创建密钥「${name}」，请立即复制保存`)
+        await this.mcpListKeys()
+        await this.mcpRefreshStatus()
+      }
+      return res
+    },
+    async mcpRevokeKey(id) {
+      const res = await call('mcp_revoke_key', id)
+      if (res?.ok) {
+        toast.success('已吊销该密钥')
+        await this.mcpListKeys()
+        await this.mcpRefreshStatus()
+      }
+      return res
+    },
+    async getAudit() {
+      const res = await call('mcp_get_audit')
+      if (res?.items) this.audit = res.items
+      return res
+    },
+    async loadSettings() {
+      const res = await call('get_settings')
+      if (res) this.settings = res
+      return res
+    },
+    async saveSetting(key, value) {
+      const res = await call('save_settings', { [key]: value })
+      if (res?.settings) this.settings = res.settings
+      return res
+    },
+    async loadUserRules() {
+      const res = await call('get_user_rules')
+      if (res?.items) this.userRules = res.items
+      return res
+    },
+    async addUserRule(owner, type, target) {
+      const res = await call('add_user_rule', owner, type, target)
+      if (res?.ok) {
+        toast.success('用户规则已保存')
+        await this.loadUserRules()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async removeUserRule(owner, type, target) {
+      const res = await call('remove_user_rule', owner, type, target)
+      if (res?.ok) {
+        toast.success('用户规则已删除')
+        await this.loadUserRules()
+      }
+      return res
+    },
+    async loadInstances() {
+      const res = await call('list_instances')
+      if (res?.items) {
+        this.instances = res.items
+        this.activeInstanceId = res.active_id
+      }
+      return res
+    },
+    async createInstance(name, configPath) {
+      const res = await call('create_instance', name, configPath)
+      if (res?.ok) {
+        toast.success(`已创建环境「${name}」`)
+        await this.loadInstances()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async deleteInstance(id) {
+      const res = await call('delete_instance', id)
+      if (res?.ok) {
+        toast.success('环境已删除')
+        await this.loadInstances()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async switchInstance(id) {
+      const res = await call('switch_instance', id)
+      if (res?.ok) {
+        toast.success('已切换环境并重新扫描')
+        await Promise.all([this.loadWorkspace(), this.loadIssues(), this.loadInstances()])
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    // ---- 分组 ----
+    async loadGroups() {
+      const res = await call('list_groups')
+      if (res?.items) this.groups = res.items
+      return res
+    },
+    async createGroup(name) {
+      const res = await call('create_group', name, [...this.activeIds])
+      if (res?.ok) {
+        this.groups = [...this.groups, res.group]
+        toast.success(`已保存分组「${res.group.name}」（${res.group.count} 项）`)
+      } else toast.error(res?.error?.message || '保存分组失败')
+      return res
+    },
+    async deleteGroup(id) {
+      const res = await call('delete_group', id)
+      if (res?.ok) {
+        this.groups = this.groups.filter((group) => group.id !== id)
+        toast.success('分组已删除')
+      } else toast.error(res?.error?.message || '删除分组失败')
+      return res
+    },
+    async applyGroup(id) {
+      const res = await call('apply_group', id)
+      if (!res?.ok) {
+        toast.error(res?.error?.message || '应用分组失败')
+        return res
+      }
+      const ids = res.ids || []
+      this.setMods(this.orderedMods(ids), ids)
+      toast.success(`已应用分组「${res.group.name}」：${ids.length} 项，保存后生效`)
+      if (res.missing?.length) toast.info(`有 ${res.missing.length} 个模组未安装，已跳过`)
+      return res
+    },
+    // ---- 临时 ----
+    async loadTempIds() {
+      const res = await call('get_temp_ids')
+      if (res?.items) this.tempIds = res.items
+      return res
+    },
+    async toggleTemp(packageId) {
+      const has = this.tempIds.includes(packageId)
+      const next = has ? this.tempIds.filter((id) => id !== packageId) : [...this.tempIds, packageId]
+      const res = await call('set_temp_ids', next)
+      if (res?.ok) {
+        this.tempIds = res.items
+        toast.success(has ? '已取消临时标记' : '已设为临时，下次启动 RimForge 时自动移除')
+      } else toast.error('临时标记保存失败')
+      return res
+    },
+    // ---- 工坊浏览 ----
+    async loadWorkshopItems() {
+      const res = await call('get_workshop_items')
+      if (res?.items) this.workshopItems = res.items
+      return res
+    },
+    async openExternal(url) {
+      const res = await call('open_external', url)
+      if (!res?.ok) toast.error(res?.error?.message || '打开链接失败')
+      return res
+    },
+    // ---- 本地合集 ----
+    async loadCollections() {
+      const res = await call('list_collections')
+      if (res?.items) this.collections = res.items
+      return res
+    },
+    async createCollection(name, description) {
+      const res = await call('create_collection', name, description)
+      if (res?.ok) {
+        this.collections = [...this.collections, res.collection]
+        toast.success(`已打包合集「${res.collection.name}」（${res.collection.count} 项）`)
+      } else toast.error(res?.error?.message || '打包合集失败')
+      return res
+    },
+    async deleteCollection(id) {
+      const res = await call('delete_collection', id)
+      if (res?.ok) {
+        this.collections = this.collections.filter((collection) => collection.id !== id)
+        toast.success('合集已删除')
+      } else toast.error(res?.error?.message || '删除合集失败')
+      return res
+    },
+    async applyCollection(id) {
+      const res = await call('apply_collection', id)
+      if (!res?.ok) {
+        toast.error(res?.error?.message || '应用合集失败')
+        return res
+      }
+      const ids = res.ids || []
+      this.setMods(this.orderedMods(ids), ids)
+      toast.success(`已应用合集「${res.collection.name}」：${ids.length} 项，保存后生效`)
+      if (res.missing?.length) toast.info(`有 ${res.missing.length} 个模组未安装，已跳过`)
+      return res
+    },
+    async exportCollection(id) {
+      const res = await call('export_collection', id)
+      if (res?.ok) toast.success(`已导出到 ${res.path}`)
+      else toast.error(res?.error?.message || '导出失败')
+      return res
+    },
+    async importCollection(text) {
+      const res = await call('import_collection', text)
+      if (res?.ok) {
+        this.collections = [...this.collections, res.collection]
+        toast.success(`已导入合集「${res.collection.name}」（${res.collection.count} 项）`)
+      } else toast.error(res?.error?.message || '导入失败')
+      return res
+    },
+    async openExportsDir() {
+      const res = await call('open_exports_dir')
+      if (!res?.ok) toast.error(res?.error?.message || '无法打开导出目录')
+      return res
+    },
+    async makeShareCode() {
+      return call('make_share_code')
+    },    async applyShareCode(code) {
+      const res = await call('apply_share_code', code)
+      if (res?.ok) {
+        toast.success(`已应用分享码：${res.applied} 项${res.unknown?.length ? `，${res.unknown.length} 项未识别` : ''}`)
+        await this.loadWorkspace()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async searchFiles(query, pattern) {
+      return call('search_files', query, pattern)
+    },
+    async textureMetrics() {
+      return call('texture_metrics')
+    },
+    async optimizeTextures(packageId) {
+      return call('optimize_textures', packageId)
+    },
+    async modSettingsInfo() {
+      return call('mod_settings_info')
+    },
+    async modSettingsDelete(owner) {
+      return call('mod_settings_delete', owner)
+    },
+    async residueList() {
+      return call('residue_list')
+    },
+    async residueDelete(paths) {
+      const res = await call('residue_delete', paths)
+      if (res?.ok) {
+        toast.success(`已清理 ${res.removed.length} 个残留目录`)
+        await this.loadWorkspace()
+      }
+      return res
+    },
+    async exportModZip(packageId) {
+      return call('export_mod_zip', packageId)
+    },
+    async importModZip(zipPath) {
+      const res = await call('import_mod_zip', zipPath)
+      if (res?.ok) {
+        toast.success(`已导入 ${res.files} 个文件`)
+        await this.loadWorkspace()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+  },
+})

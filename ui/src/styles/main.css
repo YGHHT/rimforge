@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-deep: #14161a;
+  --color-bg-surface: #1e2126;
+  --color-bg-elevated: #262b31;
+  --color-bg-muted: #191c21;
+  --color-bg-inset: #0e1013;
+  --color-bg-hover: rgba(240, 233, 221, 0.05);
+  --color-bg-active: rgba(240, 233, 221, 0.1);
+
+  --color-text-main: #f0e9dd;
+  --color-text-dim: #a29c8f;
+  --color-text-subtle: #7a756b;
+  --color-text-disabled: rgba(162, 156, 143, 0.5);
+
+  --color-border-base: rgba(240, 233, 221, 0.1);
+  --color-border-strong: rgba(240, 233, 221, 0.18);
+
+  --color-accent-primary: rgb(224, 139, 62);
+  --color-on-accent-primary: #14161a;
+  --color-accent-success: rgb(127, 176, 105);
+  --color-on-accent-success: #14161a;
+  --color-accent-warn: rgb(217, 164, 65);
+  --color-on-accent-warn: #14161a;
+  --color-accent-danger: rgb(229, 72, 77);
+  --color-on-accent-danger: #14161a;
+  --color-accent-cool: rgb(91, 157, 212);
+}
+
+/* Base font scale: everything is rem-based, so this single value scales the
+   whole UI. 用户可在 设置 → 外观 中调整（16–22px）。 */
+html {
+  font-size: 18px;
+}
+
+body {
+  background-color: var(--color-bg-deep);
+  color: var(--color-text-main);
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+}
+
+/* 长列表行渲染优化：滚动到视口附近才绘制，几百行也不卡。 */
+.row-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+
+/* 拖动插入线（对应 RimSort 的 InternalMove drop indicator）：
+   指针在目标行上半部分时画在行顶部，下半部分画在行底部。 */
+.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--color-accent-primary);
+}
+.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--color-accent-primary);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

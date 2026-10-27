@@ -1,0 +1,127 @@
+<template>
+  <div class="flex h-screen w-full flex-col bg-bg-deep text-text-main select-none">
+    <AppHeader />
+    <main class="flex flex-1 min-h-0 p-1">
+      <component :is="activePageComponent" :key="ui.activePage" />
+    </main>
+    <AppFooter />
+    <AppToasts />
+    <CommandPalette v-model:open="ui.paletteOpen" />
+    <DiffOverlay v-model:open="ui.diffOpen" />
+    <IssuesOverlay v-model:open="ui.issuesOpen" />
+    <HelpOverlay v-model:open="ui.helpOpen" />
+    <RulesOverlay v-model:open="ui.rulesOpen" />
+    <FirstRunSetup v-model:open="ui.firstRunOpen" />
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { useUiStore, PAGES } from './stores/ui'
+import { useModStore } from './stores/mods'
+import AppHeader from './components/AppHeader.vue'
+import AppFooter from './components/AppFooter.vue'
+import AppToasts from './components/AppToasts.vue'
+import CommandPalette from './components/CommandPalette.vue'
+import DiffOverlay from './components/DiffOverlay.vue'
+import IssuesOverlay from './components/IssuesOverlay.vue'
+import HelpOverlay from './components/HelpOverlay.vue'
+import RulesOverlay from './components/RulesOverlay.vue'
+import FirstRunSetup from './components/FirstRunSetup.vue'
+import SortingPage from './pages/SortingPage.vue'
+import InventoryPage from './pages/InventoryPage.vue'
+import DiagnosticsPage from './pages/DiagnosticsPage.vue'
+import ToolsPage from './pages/ToolsPage.vue'
+import UpdatesPage from './pages/UpdatesPage.vue'
+import DataPage from './pages/DataPage.vue'
+import SettingsPage from './pages/SettingsPage.vue'
+
+const ui = useUiStore()
+const modStore = useModStore()
+
+const PAGE_COMPONENTS = {
+  sorting: SortingPage,
+  inventory: InventoryPage,
+  diagnostics: DiagnosticsPage,
+  tools: ToolsPage,
+  updates: UpdatesPage,
+  data: DataPage,
+  settings: SettingsPage,
+}
+
+const activePageComponent = computed(() => PAGE_COMPONENTS[ui.activePage] || SortingPage)
+
+function onKeydown(event) {
+  if (event.key === 'F1') {
+    event.preventDefault()
+    ui.helpOpen = !ui.helpOpen
+    return
+  }
+  const ctrl = event.ctrlKey || event.metaKey
+  if (!ctrl) return
+  if (event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    ui.paletteOpen = !ui.paletteOpen
+    return
+  }
+  if (event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    if (ui.activePage === 'sorting') void modStore.applySort()
+    return
+  }
+  if (event.key.toLowerCase() === 'z') {
+    if (ui.activePage !== 'sorting') return
+    event.preventDefault()
+    if (event.shiftKey) modStore.redo()
+    else modStore.undo()
+    return
+  }
+  if (event.key.toLowerCase() === 'y') {
+    if (ui.activePage !== 'sorting') return
+    event.preventDefault()
+    modStore.redo()
+    return
+  }
+  if (event.key.toLowerCase() === 'd') {
+    if (ui.activePage !== 'sorting') return
+    event.preventDefault()
+    ui.diffOpen = true
+    return
+  }
+  const index = Number(event.key)
+  if (index >= 1 && index <= PAGES.length) {
+    event.preventDefault()
+    ui.navigate(PAGES[index - 1].id)
+  }
+}
+
+onMounted(() => {
+  ui.applyFontPx()
+  window.addEventListener('keydown', onKeydown)
+  // 设置持久化：本地 localStorage 立即生效，后端 settings.json 负责跨重装保持。
+  modStore.loadSettings().then(() => {
+    const saved = Number(modStore.settings?.font_px)
+    if (saved >= 16 && saved <= 24 && saved !== ui.fontPx) ui.setFontPx(saved)
+    const savedLocale = modStore.settings?.locale
+    if (savedLocale === 'zh' || savedLocale === 'en') ui.setLocale(savedLocale)
+  })
+  // 首次安装：未检测到游戏时自动弹出路径配置（主页）
+  modStore.loadMeta().then(() => {
+    if (!modStore.isLive && !modStore.isScanning) {
+      // 延迟一帧，确保 SortingPage 的 loadWorkspace 已触发
+      setTimeout(() => {
+        if (!modStore.isLive && !modStore.isScanning) ui.firstRunOpen = true
+      }, 300)
+    }
+  })
+})
+
+watch(
+  () => ui.fontPx,
+  (px) => {
+    void modStore.saveSetting('font_px', px)
+  }
+)
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+</script>

@@ -1,0 +1,94 @@
+<template>
+  <div v-if="open" class="fixed inset-0 z-40 flex items-center justify-center bg-black/50" @click.self="close">
+    <div class="flex max-h-[70vh] w-[560px] flex-col rounded-md border border-border-strong bg-bg-elevated shadow-2xl">
+      <div class="flex items-center border-b border-border-base px-4 py-2.5">
+        <span class="text-sm font-bold text-text-main">冲突与问题</span>
+        <span class="ml-auto text-[0.65rem] text-text-subtle">Esc 关闭</span>
+      </div>
+      <div class="flex-1 overflow-y-auto p-3 text-xs">
+        <p v-if="!modStore.issues.length" class="p-4 text-center text-text-subtle">没有发现问题。</p>
+        <div v-for="issue in modStore.issues" :key="issue.id" class="mb-1.5 rounded-md border border-border-base bg-bg-muted p-2.5">
+          <div class="flex items-center gap-1.5">
+            <span class="rounded px-1 text-[0.6rem] font-bold" :class="severityClass(issue.severity)">{{ severityLabel(issue.severity) }}</span>
+            <span class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim">{{ issue.type }}</span>
+          </div>
+          <p class="mt-1 leading-4 text-text-main">{{ issue.message }}</p>
+          <p v-if="issue.evidence" class="mt-0.5 break-all font-mono text-[0.6rem] text-text-subtle">{{ issue.evidence }}</p>
+          <div class="mt-1.5 flex flex-wrap items-center gap-1">
+            <button
+              v-for="mod in issue.mods"
+              :key="mod"
+              type="button"
+              class="rounded bg-bg-active px-1.5 py-0.5 font-mono text-[0.6rem] text-text-dim hover:text-accent-primary"
+              title="在列表中定位"
+              @click="locate(mod)"
+            >{{ modStore.modNameMap[mod] || mod }}</button>
+            <button
+              v-if="issue.type === 'cycle'"
+              type="button"
+              class="ml-auto rounded-md bg-bg-inset px-2 py-1 text-[0.6rem] font-bold text-accent-primary"
+              title="让自动排序打破循环"
+              @click="autoSort"
+            >自动排序修复</button>
+          </div>
+          <ul v-if="issue.suggested_actions?.length" class="mt-1 list-inside list-disc text-[0.65rem] text-text-dim">
+            <li v-for="(action, i) in issue.suggested_actions" :key="i">{{ action }}</li>
+          </ul>
+        </div>
+      </div>
+      <div class="flex items-center border-t border-border-base px-4 py-2">
+        <button type="button" class="rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="recheck">重新检查</button>
+        <button type="button" class="ml-auto rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="close">关闭</button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+defineProps({ open: { type: Boolean, default: false } })
+const emit = defineEmits(['update:open'])
+import { useModStore } from '../stores/mods'
+import { useUiStore } from '../stores/ui'
+import { toast } from '../lib/toast'
+
+const modStore = useModStore()
+const ui = useUiStore()
+
+function close() {
+  emit('update:open', false)
+}
+
+function locate(packageId) {
+  if (!modStore.activeIds.includes(packageId)) {
+    toast.warning(`${packageId} 不在当前启用列表中`)
+    return
+  }
+  close()
+  ui.locateMod(packageId)
+}
+
+async function autoSort() {
+  close()
+  await modStore.autoSort()
+  await modStore.loadIssues()
+}
+
+async function recheck() {
+  await modStore.loadIssues()
+  toast.success('已重新检查')
+}
+
+function severityLabel(severity) {
+  return { error: '错误', warning: '警告', info: '提示' }[severity] || severity
+}
+
+function severityClass(severity) {
+  return {
+    error: 'bg-accent-danger/15 text-accent-danger',
+    warning: 'bg-accent-warn/15 text-accent-warn',
+    info: 'bg-bg-active text-text-dim',
+  }[severity] || 'bg-bg-active text-text-dim'
+}
+
+defineExpose({ close })
+</script>

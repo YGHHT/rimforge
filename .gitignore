@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+frontend/dist/
+ui/dist/
+
+# Generated inventory / build output
+inventory/*.json
+packaging/output/
+
+# Local data
+data/
+*.log
+
+# Nuitka build output
+dist-nuitka/

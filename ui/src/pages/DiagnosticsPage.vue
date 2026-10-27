@@ -1,0 +1,283 @@
+<template>
+  <div class="flex h-full w-full flex-col rounded-md border border-border-base bg-bg-surface">
+    <div class="flex gap-1 border-b border-border-base p-1">
+      <TabButton v-for="tab in tabs" :key="tab.id" :active="active === tab.id" @click="active = tab.id">
+        {{ tab.label }}
+      </TabButton>
+      <span v-if="active === 'log' && activeFile" class="ml-auto self-center pr-2 text-[0.65rem] text-text-subtle">{{ activeFile }}</span>
+    </div>
+
+    <!-- 日志 -->
+    <div v-if="active === 'log'" class="flex min-h-0 flex-1">
+      <div class="flex w-48 shrink-0 flex-col border-r border-border-base">
+        <div class="border-b border-border-base px-3 py-2 text-[0.65rem] font-bold text-text-subtle">日志文件</div>
+        <div class="flex-1 overflow-y-auto p-1">
+          <button
+            v-for="file in modStore.logFiles"
+            :key="file.name"
+            type="button"
+            class="mb-0.5 block w-full rounded-md px-2 py-1.5 text-left text-xs"
+            :class="activeFile === file.name ? 'bg-accent-primary/15 text-accent-primary' : 'text-text-dim hover:bg-bg-hover'"
+            @click="openFile(file.name)"
+          >
+            {{ file.name }}
+            <span class="float-right text-[0.6rem] text-text-subtle">{{ formatSize(file.size_chars) }}</span>
+          </button>
+          <p v-if="!modStore.logFiles.length" class="p-2 text-[0.65rem] text-text-subtle">暂无日志</p>
+        </div>
+      </div>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <div class="flex items-center gap-1 border-b border-border-base px-2 py-1.5">
+          <button
+            v-for="level in levels"
+            :key="level.value"
+            type="button"
+            class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+            :class="chosenLevels.includes(level.value) ? level.chip : 'text-text-subtle hover:bg-bg-hover'"
+            @click="toggleLevel(level.value)"
+          >{{ level.label }}</button>
+          <input
+            v-model="logQuery"
+            type="text"
+            placeholder="在错误块中搜索"
+            class="ml-auto w-40 rounded-md border border-border-base bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+          />
+          <span class="text-[0.6rem] text-text-subtle">{{ filteredBlocks.length }} 块</span>
+        </div>
+        <div class="flex-1 overflow-y-auto p-2">
+          <p v-if="!modStore.logBlocks.length" class="p-4 text-center text-xs text-text-subtle">选择日志文件查看错误块。</p>
+          <p v-else-if="!filteredBlocks.length" class="p-4 text-center text-xs text-text-subtle">没有匹配的错误块</p>
+          <div v-for="block in filteredBlocks" :key="block.id" class="mb-1.5 rounded-md border border-border-base bg-bg-muted p-2">
+            <div class="flex items-center gap-1.5">
+              <span class="rounded px-1 text-[0.6rem] font-bold" :class="levelClass(block.level)">{{ block.level }}</span>
+              <span v-if="block.count > 1" class="rounded bg-bg-active px-1 text-[0.6rem] text-text-dim">×{{ block.count }}</span>
+              <span v-if="block.known_pattern" class="rounded bg-accent-cool/15 px-1 text-[0.6rem] text-accent-cool">{{ block.known_pattern }}</span>
+              <span class="ml-auto font-mono text-[0.6rem] text-text-subtle">行 {{ block.target_line }}</span>
+              <button
+                type="button"
+                class="rounded px-1 text-[0.6rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                title="复制错误块"
+                @click="copyBlock(block)"
+              >复制</button>
+            </div>
+            <p class="mt-1 break-all text-[0.68rem] leading-4 text-text-main">{{ block.message }}</p>
+            <pre v-if="block.details" class="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[0.6rem] leading-4 text-text-subtle">{{ block.details }}</pre>
+            <div v-if="block.related_mods.length" class="mt-1 flex flex-wrap gap-1">
+              <button
+                v-for="mod in block.related_mods"
+                :key="mod"
+                type="button"
+                class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim hover:text-accent-primary"
+                title="点击在排序页中定位"
+                @click="locate(mod)"
+              >[{{ mod }}]</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 错误归因 -->
+    <div v-else-if="active === 'attribution'" class="flex-1 overflow-y-auto p-3 text-xs">
+      <p v-if="!summary.total_blocks" class="text-text-subtle">暂无统计数据，先在「日志」中选择文件。</p>
+      <template v-else>
+        <div class="grid grid-cols-4 gap-2">
+          <div class="rounded-md border border-border-base bg-bg-muted p-2.5 text-center">
+            <p class="text-sm font-bold text-text-main">{{ summary.total_blocks }}</p>
+            <p class="text-[0.6rem] text-text-subtle">错误块</p>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-2.5 text-center">
+            <p class="text-sm font-bold text-text-main">{{ summary.total_repeat_count }}</p>
+            <p class="text-[0.6rem] text-text-subtle">含重复总计</p>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-2.5 text-center">
+            <p class="text-sm font-bold text-accent-danger">{{ summary.by_level?.ERROR || 0 }}</p>
+            <p class="text-[0.6rem] text-text-subtle">ERROR</p>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-2.5 text-center">
+            <p class="text-sm font-bold text-accent-warn">{{ (summary.by_level?.WARNING || 0) + (summary.by_level?.EXCEPTION || 0) }}</p>
+            <p class="text-[0.6rem] text-text-subtle">WARNING + EXCEPTION</p>
+          </div>
+        </div>
+        <div class="mt-3 grid grid-cols-2 gap-2">
+          <div class="rounded-md border border-border-base bg-bg-muted p-2.5">
+            <p class="mb-1.5 text-[0.65rem] font-bold text-text-subtle">归因模式</p>
+            <p v-if="!patternEntries.length" class="text-[0.65rem] text-text-subtle">无</p>
+            <div v-for="[pattern, count] in patternEntries" :key="pattern" class="mb-1 flex items-center gap-2 text-[0.65rem]">
+              <span class="min-w-0 flex-1 truncate font-mono text-text-dim">{{ pattern }}</span>
+              <span class="text-text-subtle">×{{ count }}</span>
+            </div>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-2.5">
+            <p class="mb-1.5 text-[0.65rem] font-bold text-text-subtle">可疑模组</p>
+            <p v-if="!suspectEntries.length" class="text-[0.65rem] text-text-subtle">日志中未发现 [package.id] 标记</p>
+            <div v-for="[mod, count] in suspectEntries" :key="mod" class="mb-1 flex items-center gap-2 text-[0.65rem]">
+              <span class="min-w-0 flex-1 truncate font-mono text-text-dim">{{ mod }}</span>
+              <span class="text-text-subtle">×{{ count }}</span>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <!-- 故障排除 -->
+    <div v-else-if="active === 'troubleshoot'" class="flex-1 overflow-y-auto p-2">
+      <p v-if="!modStore.issues.length" class="p-4 text-center text-xs text-text-subtle">未发现问题。</p>
+        <div v-for="issue in modStore.issues" :key="issue.id" class="mb-1.5 rounded-md border border-border-base bg-bg-muted p-2.5">
+          <div class="flex items-center gap-1.5">
+            <span class="rounded px-1 text-[0.6rem] font-bold" :class="severityClass(issue.severity)">{{ severityLabel(issue.severity) }}</span>
+            <span class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim">{{ issue.type }}</span>
+            <button
+              v-for="mod in issue.mods"
+              :key="mod"
+              type="button"
+              class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim hover:text-accent-primary"
+              title="点击在排序页中定位"
+              @click="locate(mod)"
+            >{{ mod }}</button>
+          </div>
+        <p class="mt-1 text-[0.68rem] leading-4 text-text-main">{{ issue.message }}</p>
+        <p v-if="issue.evidence" class="mt-0.5 break-all font-mono text-[0.6rem] text-text-subtle">{{ issue.evidence }}</p>
+        <ul v-if="issue.suggested_actions?.length" class="mt-1 list-inside list-disc text-[0.65rem] text-text-dim">
+          <li v-for="(action, i) in issue.suggested_actions" :key="i">{{ action }}</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 依赖图 -->
+    <div v-else class="flex-1 overflow-y-auto p-3">
+      <p class="mb-2 text-[0.65rem] text-text-subtle">箭头方向：模组 → 其依赖的模组。红色表示依赖未启用。</p>
+      <div class="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-1.5">
+        <div v-for="edge in edges" :key="edge.key" class="flex items-center gap-1.5 rounded-md border border-border-base bg-bg-muted px-2 py-1.5 text-[0.65rem]">
+          <span class="min-w-0 flex-1 truncate text-text-main">{{ edge.from }}</span>
+          <span :class="edge.missing ? 'text-accent-danger' : 'text-text-subtle'">─▶</span>
+          <span class="min-w-0 flex-1 truncate" :class="edge.missing ? 'text-accent-danger' : 'text-text-dim'">{{ edge.to }}</span>
+          <span v-if="edge.missing" class="rounded bg-accent-danger/15 px-1 text-[0.6rem] text-accent-danger">缺失</span>
+        </div>
+      </div>
+      <p v-if="!edges.length" class="p-4 text-center text-xs text-text-subtle">当前列表没有依赖关系。</p>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref, watch } from 'vue'
+import { useModStore } from '../stores/mods'
+import { useUiStore } from '../stores/ui'
+import { toast } from '../lib/toast'
+import TabButton from '../components/TabButton.vue'
+
+const modStore = useModStore()
+const ui = useUiStore()
+onMounted(async () => {
+  await modStore.loadLogs()
+  modStore.loadIssues()
+  if (modStore.logFiles.length) openFile(modStore.logFiles[0].name)
+})
+
+const tabs = [
+  { id: 'log', label: '日志' },
+  { id: 'attribution', label: '错误归因' },
+  { id: 'troubleshoot', label: '故障排除' },
+  { id: 'graph', label: '依赖图' },
+]
+const active = ref('log')
+const activeFile = ref('')
+const chosenLevels = ref([])
+const logQuery = ref('')
+
+const filteredBlocks = computed(() => {
+  const normalized = logQuery.value.trim().toLowerCase()
+  if (!normalized) return modStore.logBlocks
+  return modStore.logBlocks.filter(
+    (block) =>
+      block.message.toLowerCase().includes(normalized) ||
+      (block.details || '').toLowerCase().includes(normalized)
+  )
+})
+
+async function copyBlock(block) {
+  const text = [block.message, block.details].filter(Boolean).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success('错误块已复制')
+  } catch {
+    toast.error('剪贴板不可用')
+  }
+}
+
+function locate(packageId) {
+  if (!modStore.activeIds.includes(packageId)) {
+    toast.warning(`${packageId} 不在当前启用列表中`)
+    return
+  }
+  ui.locateMod(packageId)
+}
+
+const levels = [
+  { value: 'ERROR', label: 'ERROR', chip: 'bg-accent-danger/15 text-accent-danger' },
+  { value: 'WARNING', label: 'WARNING', chip: 'bg-accent-warn/15 text-accent-warn' },
+  { value: 'EXCEPTION', label: 'EXCEPTION', chip: 'bg-accent-cool/15 text-accent-cool' },
+]
+
+watch(active, (tab) => {
+  if (tab === 'attribution' && activeFile.value) modStore.loadErrorSummary(activeFile.value)
+})
+
+async function openFile(name) {
+  activeFile.value = name
+  await modStore.readLogBlocks(name, chosenLevels.value)
+}
+
+async function toggleLevel(value) {
+  const index = chosenLevels.value.indexOf(value)
+  if (index >= 0) chosenLevels.value.splice(index, 1)
+  else chosenLevels.value.push(value)
+  if (activeFile.value) await modStore.readLogBlocks(activeFile.value, chosenLevels.value)
+}
+
+const summary = computed(() => modStore.errorSummary || {})
+const patternEntries = computed(() => Object.entries(summary.value.by_pattern || {}))
+const suspectEntries = computed(() => Object.entries(summary.value.suspect_mods || {}))
+
+const edges = computed(() => {
+  const list = []
+  for (const mod of modStore.activeMods) {
+    for (const dep of mod.dependencies || []) {
+      list.push({
+        key: `${mod.packageId}->${dep}`,
+        from: modStore.modNameMap[mod.packageId] || mod.packageId,
+        to: modStore.modNameMap[dep] || dep,
+        missing: !modStore.activeIds.includes(dep),
+      })
+    }
+  }
+  return list
+})
+
+function levelClass(level) {
+  return {
+    ERROR: 'bg-accent-danger/15 text-accent-danger',
+    WARNING: 'bg-accent-warn/15 text-accent-warn',
+    EXCEPTION: 'bg-accent-cool/15 text-accent-cool',
+  }[level] || 'bg-bg-active text-text-dim'
+}
+
+function severityLabel(severity) {
+  return { error: '错误', warning: '警告', info: '提示' }[severity] || severity
+}
+
+function formatSize(chars) {
+  const size = Number(chars) || 0
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
+  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${size} 字`
+}
+function severityClass(severity) {
+  return {
+    error: 'bg-accent-danger/15 text-accent-danger',
+    warning: 'bg-accent-warn/15 text-accent-warn',
+    info: 'bg-bg-active text-text-dim',
+  }[severity] || 'bg-bg-active text-text-dim'
+}
+</script>

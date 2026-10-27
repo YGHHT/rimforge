@@ -1,0 +1,1262 @@
+"""JS API exposed to the frontend as ``window.pywebview.api.*``.
+
+Every method is thin: it delegates to the tool layer / services and returns
+plain JSON-serializable dicts. When a real RimWorld installation is detected
+the bridge serves live data (real ModsConfig.xml, scanned mods, Player.log);
+otherwise it falls back to built-in demo data so the UI still works.
+
+The live registry for MCP shares the same state: context objects hold the
+same ``mods`` dict / ``active_ids`` list the bridge mutates, so MCP tools and
+the UI always see one source of truth.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from ..core.diagnosis import diagnose_load_order
+from ..core.models import Mod, ModRule, ModSource, RuleSource, RuleType
+from ..core.plan import PlanStore
+from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
+from ..core.sorter import build_issues_payload, sort_mods
+from ..mcp.auth import KeyStore, SCOPES_READ, SCOPES_READ_WRITE
+from ..services.audit import AuditStore
+from ..services.collections import CollectionMod, CollectionStore
+from ..services.game_paths import GamePaths, detect as detect_game_paths
+from ..services.groups import GroupStore
+from ..services.load_order import LoadOrderStore, read_mods_config, version_token, write_mods_config
+from ..services.logs import parse_log_text, summarize_errors
+from ..services.mods_scan import scan_mods
+from ..services.profiles import InstanceStore
+from ..services.share_code import decode as decode_share_code
+from ..services.share_code import encode as encode_share_code
+from ..services.snapshots import SnapshotService
+from ..services.user_rules import UserRulesStore
+from ..tools.read import ReadContext, register_read_tools
+from ..tools.write import WriteContext, register_write_tools
+
+LOG_READ_CAP = 2_000_000
+SEARCH_TIME_BUDGET = 8.0
+SEARCH_FILE_CAP = 30_000
+SEARCH_FILE_SIZE = 512_000
+
+
+def _app_root() -> Path:
+    """Writable base for data/: next to the exe when frozen, cwd in dev."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path.cwd()
+
+
+def _to_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _parse_workshop_acf(workshop_dir: Path) -> dict[str, dict[str, str]]:
+    """Parse ``appworkshop_294100.acf`` into {workshop_id: fields}.
+
+    Layout: steamapps/workshop/content/294100 -> acf sits two levels up.
+    """
+    acf = workshop_dir.parent.parent / "appworkshop_294100.acf"
+    try:
+        text = acf.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return {}
+    result: dict[str, dict[str, str]] = {}
+    for match in re.finditer(r'"(\d+)"\s*\{([^{}]*)\}', text):
+        workshop_id, body = match.group(1), match.group(2)
+        fields = dict(re.findall(r'"([^"]+)"\s*"([^"]*)"', body))
+        if fields:
+            # Same id appears in WorkshopItemsInstalled (has size) and
+            # WorkshopItemDetails (has latest_*); merge instead of overwrite.
+            result.setdefault(workshop_id, {}).update(fields)
+    return result
+
+
+def _read_log(path: Path, cap: int = LOG_READ_CAP) -> str:
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, path.stat().st_size - cap))
+            return handle.read().decode("utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
+def _demo_mods() -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Empty dataset when no real game install is detected."""
+    return {}, []
+
+
+DEMO_LOG = """Config error in Verse.ThingDef: unidentified def
+XML error: malformed element at Mods/SomeMod/Defs/Things.xml line 42
+Could not resolve cross-reference: Verse.ThingDef with name sample_gun
+Exception filling window: System.NullReferenceException at VersePawn
+[fluffy.modmanager] warning: duplicate package id detected
+"""
+
+
+class Bridge:
+    """The object handed to pywebview as ``js_api``."""
+
+    def __init__(self, data_root: Path | None = None) -> None:
+        self.root = data_root or _app_root()
+        self.settings_path = self.root / "data" / "settings.json"
+        self.paths: GamePaths | None = detect_game_paths(self.get_setting("paths") or None)
+        self.broken_mods: list[str] = []
+        self.keystore = KeyStore(self.root / "data" / "mcp_keys.json")
+        self.user_rules = UserRulesStore(self.root / "data" / "user_rules.json")
+        self.instances = InstanceStore(self.root / "data" / "profiles.json")
+        self.groups = GroupStore(self.root / "data" / "groups.json")
+        self.collections = CollectionStore(self.root / "data" / "collections.json")
+        self.audit = AuditStore(self.root / "data" / "mcp_audit.json")
+        self.mcp_server: Any = None
+        self.mcp_thread: Any = None
+        self.mcp_port = 18971
+        self.lock = threading.RLock()
+        self.scan_state = "ready"  # pending | scanning | ready
+        self._write_generation = 0
+
+        if self.paths is not None and self.paths.usable:
+            self.mode = "real"
+            self.mods_config = self.paths.config_path
+            if not self.mods_config.exists():
+                # 游戏已安装但从未启动：在标准位置初始化配置，游戏首次启动直接读取
+                self.mods_config.parent.mkdir(parents=True, exist_ok=True)
+                write_mods_config(self.mods_config, [], version="")
+            self.snapshots = SnapshotService(self.root / "data" / "backups")
+            self.order_store = LoadOrderStore(self.mods_config)
+            self.mods: dict[str, dict[str, Any]] = {}
+            self.active_ids: list[str] = []
+            # 快速预读：先按 ModsConfig 条目占位，窗口立即可开；模组扫描在后台线程。
+            try:
+                parsed = read_mods_config(self.mods_config)
+                self.active_ids.extend(parsed.active_ids)
+            except Exception:
+                pass
+            self.log_files: dict[str, str] = {}
+            for name in ("Player.log", "Player-prev.log"):
+                text = _read_log(self.paths.log_dir / name)
+                if text:
+                    self.log_files[name] = text
+            if not self.log_files:
+                self.log_files = {}
+            self.scan_state = "scanning"
+        else:
+            self.mode = "demo"
+            self.paths = None
+            self.mods_config = self.root / "data" / "ModsConfig.xml"
+            self.mods_config.parent.mkdir(parents=True, exist_ok=True)
+            if not self.mods_config.exists():
+                self.mods_config.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData><version>1.6</version>'
+                    "<activeMods></activeMods></ModsConfigData>",
+                    encoding="utf-8",
+                )
+            self.order_store = LoadOrderStore(self.mods_config)
+            self.snapshots = SnapshotService(self.root / "data" / "backups")
+            self.mods, initial = _demo_mods()
+            self.active_ids = list(initial)
+            self.log_files = {}
+
+        # Live state shared with the MCP tool layer: contexts must hold these
+        # exact objects, so mutations stay visible to both UI and MCP.
+        self.domain_mods: dict[str, Mod] = {
+            pid: _to_domain_mod(raw) for pid, raw in self.mods.items()
+        }
+        self.plans = PlanStore()
+        # 始终确保演示环境存在（data/ModsConfig.xml），可随时切换回空状态测试
+        demo_config = self.root / "data" / "ModsConfig.xml"
+        demo_config.parent.mkdir(parents=True, exist_ok=True)
+        if not demo_config.exists():
+            demo_config.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData><version>1.6</version>'
+                "<activeMods></activeMods></ModsConfigData>",
+                encoding="utf-8",
+            )
+        self.instances.ensure_default("演示环境", demo_config)
+        default_instance = self.instances.ensure_default(
+            "默认环境" if self.mode == "real" else "演示环境", self.mods_config
+        )
+        self.active_instance_id = str(self.get_setting("active_instance", default_instance.id))
+        if self.mode == "real":
+            threading.Thread(target=self._background_scan, name="rimforge-scan", daemon=True).start()
+
+    def _background_scan(self) -> None:
+        """Initial scan off the UI thread; never clobbers an order saved meanwhile."""
+        generation = self._write_generation
+        try:
+            self._scan_mods_only()
+            if self._write_generation == generation:
+                self._load_active_from_config()
+                self._clear_previous_temp()
+        except Exception:
+            pass
+        finally:
+            self.scan_state = "ready"
+
+    def _clear_previous_temp(self) -> None:
+        """RimCrow semantics: mods marked temporary last session are dropped now."""
+        if self.mode != "real":
+            return
+        stored = [str(pid) for pid in (self.get_setting("temp_ids") or [])]
+        if not stored:
+            return
+        with self.lock:
+            removed = [pid for pid in stored if pid in self.active_ids]
+            if removed:
+                self.active_ids[:] = [pid for pid in self.active_ids if pid not in removed]
+                try:
+                    self.snapshots.create(self.mods_config, reason="clear_temp", source="startup")
+                except Exception:
+                    pass
+                try:
+                    write_mods_config(self.mods_config, self.active_ids)
+                except OSError:
+                    return
+                self._write_generation += 1
+        self.save_settings({"temp_ids": []})
+
+    # ---- settings ----
+
+    def get_settings(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.settings_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        return self.get_settings().get(key, default)
+
+    def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        data = self.get_settings()
+        for key, value in (payload or {}).items():
+            if key == "active_instance":
+                self.active_instance_id = str(value)
+            data[key] = value
+        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.settings_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.settings_path)
+        return {"ok": True, "settings": data}
+
+    # ---- user rules ----
+
+    def _user_rule_lists(self) -> dict[str, list[ModRule]]:
+        from ..core.models import RuleType
+
+        out: dict[str, list[ModRule]] = {}
+        for owner, bucket in self.user_rules.all().items():
+            rules = [
+                ModRule(target_id=target, rule_type=RuleType(kind), source=RuleSource.USER)
+                for kind in ("loadAfter", "loadBefore", "incompatibleWith")
+                for target in bucket.get(kind, [])
+            ]
+            if rules:
+                out[owner] = rules
+        return out
+
+    def _merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, list[ModRule]]:
+        mods = mods if mods is not None else self.domain_mods
+        user = self._user_rule_lists()
+        rules: dict[str, list[ModRule]] = {}
+        for pid, mod in mods.items():
+            lists = [rules_from_mod(mod)]
+            if pid in user:
+                lists.append(user[pid])
+            rules[pid] = merge_rules(pid, lists)
+        return rules
+
+    def get_user_rules(self) -> dict[str, Any]:
+        items = [
+            {"owner": owner, "type": kind, "target": target}
+            for owner, bucket in self.user_rules.all().items()
+            for kind, targets in bucket.items()
+            for target in targets
+        ]
+        return {"items": items, "count": len(items)}
+
+    def add_user_rule(self, owner: str, rule_type: str, target: str) -> dict[str, Any]:
+        self.user_rules.add(owner, rule_type, target)
+        return {"ok": True}
+
+    def remove_user_rule(self, owner: str, rule_type: str, target: str) -> dict[str, Any]:
+        return {"ok": self.user_rules.remove(owner, rule_type, target)}
+
+    # ---- state helpers ----
+
+    def _set_active(self, ids: list[str]) -> None:
+        self.active_ids[:] = ids
+
+    def _refresh_domain_mods(self) -> None:
+        self.domain_mods.clear()
+        for pid, raw in self.mods.items():
+            self.domain_mods[pid] = _to_domain_mod(raw)
+
+    def _resolve_entry(self, entry: str) -> str | None:
+        """Map a ModsConfig entry (packageId or path) to a scanned package id."""
+        lowered = entry.lower()
+        with self.lock:
+            if lowered in self.mods:
+                return lowered
+            if "/" in entry or "\\" in entry:
+                for pid, raw in self.mods.items():
+                    raw_path = str(raw.get("path") or "")
+                    if raw_path and raw_path.lower().rstrip("\\/").endswith(entry.lower().rstrip("\\/")):
+                        return pid
+        return None
+
+    def build_live_registry(self) -> Any:
+        """Tool registry bound to this bridge's live state (UI == MCP)."""
+        from ..tools.builtin import build_registry
+        from ..tools.registry import ToolRegistry
+
+        registry: ToolRegistry = build_registry()
+        read_context = ReadContext(
+            mods=self.domain_mods,
+            active_ids=self.active_ids,
+            log_files=self.log_files,
+            snapshots=self.snapshots,
+            user_rules=self._user_rule_lists(),
+        )
+        register_read_tools(registry, read_context)
+        write_context = WriteContext(
+            mods=self.domain_mods,
+            store=self.order_store,
+            snapshots=self.snapshots,
+            plan_store=self.plans,
+            user_rules=self._user_rule_lists(),
+        )
+        register_write_tools(registry, write_context)
+        return registry
+
+    # ---- meta ----
+
+    def get_meta(self) -> dict[str, Any]:
+        """Frontend bootstraps from this once."""
+        return {
+            "version": "0.1.0",
+            "mode": self.mode,
+            "scan_state": self.scan_state,
+            "mcp": self.mcp_status(),
+            "paths": self.path_info(),
+            "temp_ids": [str(pid) for pid in (self.get_setting("temp_ids") or [])],
+        }
+
+    def path_info(self) -> dict[str, Any]:
+        if self.paths is None:
+            return {"found": False, "config_exists": False}
+        return {
+            "found": True,
+            "config_exists": self.paths.config_path.exists(),
+            "config": str(self.paths.config_path),
+            "game_dir": str(self.paths.game_dir) if self.paths.game_dir else "",
+            "mods_dir": str(self.paths.mods_dir) if self.paths.mods_dir else "",
+            "workshop_dir": str(self.paths.workshop_dir) if self.paths.workshop_dir else "",
+            "game_exe": str(self.paths.game_exe() or ""),
+            "mods_scanned": len(self.mods),
+            "broken": len(self.broken_mods),
+        }
+
+    def apply_paths(self, overrides: dict[str, Any]) -> dict[str, Any]:
+        """Persist manual path overrides and switch to them immediately."""
+        clean = {
+            key: str(value).strip()
+            for key, value in (overrides or {}).items()
+            if key in ("config_path", "game_dir", "mods_dir", "workshop_dir")
+            and isinstance(value, str)
+            and str(value).strip()
+        }
+        self.save_settings({"paths": clean})
+        paths = detect_game_paths(clean or None)
+        if paths is None or not paths.usable:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "NOT_FOUND",
+                    "message": "未找到游戏：请填写游戏目录（含 RimWorldWin64.exe）或 ModsConfig.xml 路径",
+                },
+                "paths": self.path_info(),
+            }
+        self.paths = paths
+        self.mode = "real"
+        self.mods_config = paths.config_path
+        if not self.mods_config.exists():
+            self.mods_config.parent.mkdir(parents=True, exist_ok=True)
+            write_mods_config(self.mods_config, [], version="")
+        self.order_store = LoadOrderStore(self.mods_config)
+        self.log_files = {}
+        for name in ("Player.log", "Player-prev.log"):
+            text = _read_log(paths.log_dir / name)
+            if text:
+                self.log_files[name] = text
+        if not self.log_files:
+            self.log_files = {"Player.log（演示）": DEMO_LOG}
+        self.rescan()
+        instance = self.instances.ensure_default("默认环境", self.mods_config)
+        known_ids = {item.id for item in self.instances.list()}
+        if self.active_instance_id not in known_ids:
+            self.active_instance_id = instance.id
+            self.save_settings({"active_instance": instance.id})
+        return {"ok": True, "paths": self.path_info()}
+
+    # ---- scanning / game launch ----
+
+    def rescan(self) -> dict[str, Any]:
+        """Rescan mod directories and reload ModsConfig.xml.
+
+        Entries that resolve to no scanned mod (broken About.xml, missing dir)
+        are KEPT verbatim at the end of the list so a save can never silently
+        drop mods from ModsConfig.xml.
+        """
+        if self.paths is None:
+            with self.lock:
+                self.mods, initial = _demo_mods()
+                self.broken_mods = []
+                self._refresh_domain_mods()
+                self._set_active(list(initial))
+            return {
+                "ok": True,
+                "mods": len(self.mods),
+                "broken": 0,
+                "active": len(self.active_ids),
+            }
+        broken_count = self._scan_mods_only()
+        self._load_active_from_config()
+        return {
+            "ok": True,
+            "mods": len(self.mods),
+            "broken": broken_count,
+            "active": len(self.active_ids),
+        }
+
+    def _scan_mods_only(self) -> int:
+        """Scan mod directories into the shared dicts (thread-safe, in place)."""
+        if self.paths is None:
+            return 0
+        mods, broken = scan_mods(
+            self.paths.game_dir / "Data" if self.paths.game_dir else None,
+            self.paths.mods_dir,
+            self.paths.workshop_dir,
+        )
+        with self.lock:
+            self.mods.clear()
+            self.mods.update(mods)
+            self.broken_mods = broken
+            self.domain_mods.clear()
+            for pid, raw in self.mods.items():
+                self.domain_mods[pid] = _to_domain_mod(raw)
+            self._preview_cache = {}
+        return len(broken)
+
+    def _load_active_from_config(self) -> None:
+        resolved: list[str] = []
+        try:
+            parsed = read_mods_config(self.mods_config)
+        except Exception:
+            return
+        for entry in parsed.active_ids:
+            pid = self._resolve_entry(entry)
+            resolved.append(pid if pid else entry)
+        with self.lock:
+            self._set_active(resolved)
+
+    def launch_game(self) -> dict[str, Any]:
+        if self.paths is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未检测到游戏"}}
+        exe = self.paths.game_exe()
+        if exe is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未找到 RimWorldWin64.exe"}}
+        subprocess.Popen([str(exe)], cwd=str(self.paths.game_dir))
+        return {"ok": True, "exe": str(exe)}
+
+    # ---- sorting page ----
+
+    def get_workspace(self) -> dict[str, Any]:
+        from ..core.tokens import to_token
+
+        items: list[dict[str, Any]] = []
+        with self.lock:
+            for index, pid in enumerate(self.active_ids):
+                mod = self.mods.get(pid) or {}
+                items.append(
+                    {
+                        "packageId": pid,
+                        "name": mod.get("name", pid),
+                        "author": mod.get("author", ""),
+                        "version": mod.get("version", ""),
+                        "source": mod.get("source", "local"),
+                        "path": mod.get("path", ""),
+                        "dependencies": mod.get("dependencies", []),
+                        "loadAfter": mod.get("load_after", []),
+                        "loadBefore": mod.get("load_before", []),
+                        "incompatibleWith": mod.get("incompatible_with", []),
+                        "position": index + 1,
+                        "token": to_token(pid, mod.get("source", "local")),
+                        "errorCount": 0,
+                        "warningCount": 0,
+                    }
+                )
+        return {"items": items, "count": len(items)}
+
+    def get_inactive_mods(self) -> dict[str, Any]:
+        """Installed mods that are not in the active list."""
+        with self.lock:
+            active = set(self.active_ids)
+            items = [
+                {
+                    "packageId": pid,
+                    "name": raw.get("name", pid),
+                    "author": raw.get("author", ""),
+                    "version": raw.get("version", ""),
+                    "source": raw.get("source", "local"),
+                    "path": raw.get("path", ""),
+                    "dependencies": raw.get("dependencies", []),
+                    "loadAfter": raw.get("load_after", []),
+                    "loadBefore": raw.get("load_before", []),
+                    "incompatibleWith": raw.get("incompatible_with", []),
+                }
+                for pid, raw in sorted(self.mods.items())
+                if pid not in active
+            ]
+        return {"items": items, "count": len(items)}
+
+    # ---- inventory: workshop ----
+
+    def get_workshop_items(self) -> dict[str, Any]:
+        """Installed workshop mods enriched with appworkshop_294100.acf data."""
+        if self.paths is None or self.paths.workshop_dir is None:
+            return {"items": [], "total": 0, "has_acf": False}
+        acf = _parse_workshop_acf(self.paths.workshop_dir)
+        items: list[dict[str, Any]] = []
+        with self.lock:
+            for pid, raw in self.mods.items():
+                if raw.get("source") != "workshop":
+                    continue
+                path = str(raw.get("path") or "")
+                workshop_id = Path(path).name if path else ""
+                meta = acf.get(workshop_id, {})
+                items.append(
+                    {
+                        "packageId": pid,
+                        "name": raw.get("name", pid),
+                        "author": raw.get("author", ""),
+                        "version": raw.get("version", ""),
+                        "workshopId": workshop_id,
+                        "size": _to_int(meta.get("size")),
+                        "updatedAt": _to_int(meta.get("timeupdated")),
+                        "dependencies": raw.get("dependencies", []),
+                        "loadAfter": raw.get("load_after", []),
+                        "url": (
+                            f"https://steamcommunity.com/sharedfiles/filedetails/?id={workshop_id}"
+                            if workshop_id
+                            else ""
+                        ),
+                        "path": path,
+                    }
+                )
+        items.sort(key=lambda item: str(item["name"]).lower())
+        return {"items": items, "total": len(items), "has_acf": bool(acf)}
+
+    def open_external(self, url: str) -> dict[str, Any]:
+        text = str(url or "").strip()
+        if not re.match(r"^https?://", text, re.IGNORECASE):
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "只允许打开 http/https 链接"}}
+        webbrowser.open(text)
+        return {"ok": True, "url": text}
+
+    # ---- collections (本地合集) ----
+
+    def list_collections(self) -> dict[str, Any]:
+        return {"items": [collection.to_public() for collection in self.collections.list()]}
+
+    def create_collection(self, name: str, description: str = "") -> dict[str, Any]:
+        mods: list[CollectionMod] = []
+        with self.lock:
+            for pid in self.active_ids:
+                raw = self.mods.get(pid) or {}
+                path = str(raw.get("path") or "")
+                mods.append(
+                    CollectionMod(
+                        package_id=pid,
+                        name=str(raw.get("name") or pid),
+                        source=str(raw.get("source") or ""),
+                        workshop_id=(
+                            Path(path).name if raw.get("source") == "workshop" and path else ""
+                        ),
+                        version=str(raw.get("version") or ""),
+                    )
+                )
+        try:
+            collection = self.collections.create(name, description, mods)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "collection": collection.to_public()}
+
+    def delete_collection(self, collection_id: str) -> dict[str, Any]:
+        return {"ok": self.collections.remove(collection_id)}
+
+    def apply_collection(self, collection_id: str) -> dict[str, Any]:
+        collection = self.collections.get(collection_id)
+        if collection is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "合集不存在"}}
+        known = set(self.mods) | set(self.active_ids)
+        seen: set[str] = set()
+        ids: list[str] = []
+        missing: list[str] = []
+        for mod in collection.mods:
+            pid = mod.package_id
+            if pid not in known:
+                missing.append(pid)
+            elif pid not in seen:
+                seen.add(pid)
+                ids.append(pid)
+        return {"ok": True, "ids": ids, "missing": missing, "collection": collection.to_public()}
+
+    def export_collection(self, collection_id: str) -> dict[str, Any]:
+        collection = self.collections.get(collection_id)
+        if collection is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "合集不存在"}}
+        try:
+            path = self.collections.export_path(self.root / "data" / "exports", collection)
+        except OSError as exc:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
+        return {"ok": True, "path": str(path)}
+
+    def import_collection(self, payload: Any) -> dict[str, Any]:
+        try:
+            data = json.loads(payload) if isinstance(payload, str) else payload
+            collection = self.collections.import_payload(data)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": f"JSON 解析失败：{exc}"}}
+        return {"ok": True, "collection": collection.to_public()}
+
+    def open_exports_dir(self) -> dict[str, Any]:
+        path = self.root / "data" / "exports"
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(path))  # noqa: S606 - local desktop app
+        except OSError as exc:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
+        return {"ok": True, "path": str(path)}
+
+    def auto_sort(self) -> dict[str, Any]:
+        with self.lock:
+            active_mods = {pid: self.domain_mods[pid] for pid in self.active_ids if pid in self.domain_mods}
+            rules = self._merged_rules(active_mods)
+        strategy = str(self.get_setting("sort_strategy", "weighted-topological"))
+        result = sort_mods(active_mods, rules, strategy=strategy)
+        payload = build_issues_payload(result)
+        payload["before"] = list(self.active_ids)
+        return payload
+
+    def apply_sort(self, sorted_ids: list[str]) -> dict[str, Any]:
+        if self.order_store is None or self.snapshots is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
+        snapshot = self.snapshots.create(self.mods_config, reason="apply_sort", source="ui")
+        self.order_store.write(sorted_ids)
+        with self.lock:
+            self._write_generation += 1
+            self._set_active(sorted_ids)
+        return {"ok": True, "snapshot_id": snapshot.snapshot_id}
+
+    def get_issues(self) -> list[dict[str, Any]]:
+        with self.lock:
+            rules = self._merged_rules()
+            issues = diagnose_load_order(self.active_ids, self.domain_mods, rules)
+        return [issue.model_dump(mode="json") for issue in issues]
+
+    # ---- diagnostics page ----
+
+    def get_log_files(self) -> list[dict[str, Any]]:
+        return [{"name": name, "size_chars": len(text)} for name, text in sorted(self.log_files.items())]
+
+    def read_log_blocks(self, file: str, levels: list[str] | None = None, limit: int = 50) -> dict[str, Any]:
+        text = self.log_files.get(file)
+        if text is None:
+            return {"items": []}
+        blocks = parse_log_text(text)
+        if levels:
+            wanted = {level.upper() for level in levels}
+            blocks = [block for block in blocks if block.level.value in wanted]
+        return {"items": [block.model_dump(mode="json") for block in blocks[:limit]]}
+
+    def get_error_summary(self, file: str) -> dict[str, Any]:
+        text = self.log_files.get(file)
+        if text is None:
+            return {}
+        return summarize_errors(parse_log_text(text))
+
+    # ---- data page ----
+
+    def list_snapshots(self) -> dict[str, Any]:
+        if self.snapshots is None:
+            return {"items": []}
+        return {"items": [vars(snapshot) for snapshot in self.snapshots.list()]}
+
+    def restore_snapshot(self, snapshot_id: str) -> dict[str, Any]:
+        if self.order_store is None or self.snapshots is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "no snapshot store"}}
+        safety = self.snapshots.restore(snapshot_id, self.mods_config)
+        parsed = read_mods_config(self.mods_config)
+        self._set_active(parsed.active_ids)
+        return {"ok": True, "safety_snapshot_id": safety.snapshot_id, "active_ids": list(self.active_ids)}
+
+    def export_order(self, fmt: str = "text") -> dict[str, Any]:
+        """Serialize the current order. text/json/csv are supported."""
+        ids = list(self.active_ids)
+        if fmt == "json":
+            text = json.dumps({"activeMods": ids}, ensure_ascii=False, indent=2)
+        elif fmt == "csv":
+            text = "\n".join(f"{index + 1},{pid}" for index, pid in enumerate(ids))
+        else:
+            text = "\n".join(ids)
+        return {"text": text, "count": len(ids), "format": fmt}
+
+    def import_order(self, text: str) -> dict[str, Any]:
+        """Parse a pasted order. Accepts JSON, numbered CSV lines or plain packageIds."""
+        import json as jsonlib
+
+        raw = (text or "").strip()
+        if not raw:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "内容为空"}}
+        if raw.startswith("{") or raw.startswith("["):
+            data = jsonlib.loads(raw)
+            entries = data.get("activeMods") if isinstance(data, dict) else data
+            if not isinstance(entries, list):
+                return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "JSON 中没有模组清单"}}
+        else:
+            entries = []
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                entries.append(line.split(",", 1)[-1].strip() if line[:1].isdigit() else line)
+        resolved: list[str] = []
+        unknown: list[str] = []
+        for entry in entries:
+            entry = str(entry).strip()
+            if not entry:
+                continue
+            pid = self._resolve_entry(entry)
+            if pid and pid not in resolved:
+                resolved.append(pid)
+            elif not pid:
+                unknown.append(entry)
+        if not resolved and unknown:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"没有可识别的模组（{len(unknown)} 项未知）"}}
+        self._set_active(resolved)
+        return {"ok": True, "applied": len(resolved), "unknown": unknown}
+
+    # ---- rules page ----
+
+    def get_community_rules(self) -> dict[str, Any]:
+        return {"items": []}
+
+    def import_community_rules(self, payload: dict[str, Any]) -> dict[str, Any]:
+        parsed = parse_community_rules(payload)
+        return {"ok": True, "packages": len(parsed)}
+
+    # ---- rules page ----
+
+    def get_community_rules(self) -> dict[str, Any]:
+        return {"items": []}
+
+    def import_community_rules(self, payload: dict[str, Any]) -> dict[str, Any]:
+        parsed = parse_community_rules(payload)
+        return {"ok": True, "packages": len(parsed)}
+
+    # ---- instances (环境) ----
+
+    def list_instances(self) -> dict[str, Any]:
+        return {
+            "items": [instance.to_public() for instance in self.instances.list()],
+            "active_id": self.active_instance_id,
+        }
+
+    def create_instance(self, name: str, config_path: str) -> dict[str, Any]:
+        try:
+            instance = self.instances.add(name, config_path)
+        except ValueError as exc:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(exc)}}
+        return {"ok": True, "instance": instance.to_public()}
+
+    def delete_instance(self, instance_id: str) -> dict[str, Any]:
+        if instance_id == self.active_instance_id:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "不能删除当前使用的环境"}}
+        return {"ok": self.instances.remove(instance_id)}
+
+    def switch_instance(self, instance_id: str) -> dict[str, Any]:
+        instance = next((item for item in self.instances.list() if item.id == instance_id), None)
+        if instance is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "环境不存在"}}
+        config = Path(instance.config_path)
+        # 演示环境的 xml 在安装目录 data/ 下，始终确保存在
+        if not config.exists():
+            try:
+                config.parent.mkdir(parents=True, exist_ok=True)
+                config.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData><version>1.6</version>'
+                    "<activeMods></activeMods></ModsConfigData>",
+                    encoding="utf-8",
+                )
+            except OSError:
+                return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"ModsConfig.xml 不存在: {instance.config_path}"}}
+        self.mods_config = config
+        self.order_store = LoadOrderStore(config)
+        # 切换后重新检测路径可用性，更新 mode
+        detected = detect_game_paths(self.get_setting("paths") or None)
+        if detected and detected.usable:
+            self.paths = detected
+            self.mode = "real"
+        elif str(config).lower().endswith("data\\modsconfig.xml") or str(config).lower().endswith("data/modsconfig.xml"):
+            self.mode = "demo"
+            self.paths = None
+        self.save_settings({"active_instance": instance.id})
+        self.rescan()
+        return {"ok": True, "instance": instance.to_public()}
+
+    # ---- groups (分组) ----
+
+    def list_groups(self) -> dict[str, Any]:
+        return {"items": [group.to_public() for group in self.groups.list()]}
+
+    def create_group(self, name: str, ids: list[str] | None = None) -> dict[str, Any]:
+        try:
+            group = self.groups.create(name, list(ids) if ids is not None else list(self.active_ids))
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "group": group.to_public()}
+
+    def delete_group(self, group_id: str) -> dict[str, Any]:
+        return {"ok": self.groups.remove(group_id)}
+
+    def apply_group(self, group_id: str) -> dict[str, Any]:
+        """Return the group's installed mods in group order; the UI applies it."""
+        group = next((item for item in self.groups.list() if item.id == group_id), None)
+        if group is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "分组不存在"}}
+        known = set(self.mods) | set(self.active_ids)
+        seen: set[str] = set()
+        ids: list[str] = []
+        missing: list[str] = []
+        for pid in group.ids:
+            if pid not in known:
+                missing.append(pid)
+            elif pid not in seen:
+                seen.add(pid)
+                ids.append(pid)
+        return {"ok": True, "ids": ids, "missing": missing, "group": group.to_public()}
+
+    # ---- temporary mods (临时) ----
+
+    def get_temp_ids(self) -> dict[str, Any]:
+        return {"items": [str(pid) for pid in (self.get_setting("temp_ids") or [])]}
+
+    def set_temp_ids(self, ids: list[str]) -> dict[str, Any]:
+        clean: list[str] = []
+        for pid in ids or []:
+            text = str(pid)
+            if text and text not in clean:
+                clean.append(text)
+        self.save_settings({"temp_ids": clean})
+        return {"ok": True, "items": clean}
+
+    # ---- share codes ----
+
+    def make_share_code(self) -> dict[str, Any]:
+        code = encode_share_code(self.active_ids)
+        return {"code": code, "count": len(self.active_ids)}
+
+    def apply_share_code(self, code: str) -> dict[str, Any]:
+        try:
+            entries = decode_share_code(code)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        resolved: list[str] = []
+        unknown: list[str] = []
+        for entry in entries:
+            pid = self._resolve_entry(entry)
+            if pid and pid not in resolved:
+                resolved.append(pid)
+            elif not pid:
+                unknown.append(entry)
+        if not resolved and unknown:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "分享码中的模组都不在已扫描列表中"}}
+        self._set_active(resolved)
+        return {"ok": True, "applied": len(resolved), "unknown": unknown}
+
+    # ---- MCP audit ----
+
+    def audit_hook(self, tool: str, key: str, started: float, ok: bool, error: str = "") -> None:
+        try:
+            self.audit.record(tool, key, started, ok, error)
+        except OSError:
+            pass
+
+    def mcp_get_audit(self, limit: int = 20) -> dict[str, Any]:
+        return {"items": self.audit.last(limit)}
+
+    # ---- tool: file content search ----
+
+    def search_files(self, query: str, pattern: str = "*.xml", limit: int = 50) -> dict[str, Any]:
+        normalized = (query or "").strip().lower()
+        if not normalized:
+            return {"items": [], "total": 0, "note": "空查询"}
+        roots: list[Path | None] = (
+            [self.paths.mods_dir, self.paths.workshop_dir] if self.paths else [self.root / "data"]
+        )
+        items: list[dict[str, Any]] = []
+        examined = 0
+        deadline = time.perf_counter() + SEARCH_TIME_BUDGET
+        timed_out = False
+        for root in roots:
+            if root is None or not root.exists():
+                continue
+            for path in root.rglob(pattern):
+                if len(items) >= limit:
+                    break
+                if time.perf_counter() > deadline or examined >= SEARCH_FILE_CAP:
+                    timed_out = True
+                    break
+                try:
+                    if path.stat().st_size > SEARCH_FILE_SIZE:
+                        continue
+                    examined += 1
+                    with path.open("r", encoding="utf-8", errors="ignore") as handle:
+                        for line_no, line in enumerate(handle, 1):
+                            if normalized in line.lower():
+                                items.append({"path": str(path), "line": line_no, "text": line.strip()[:200]})
+                                if len(items) >= limit:
+                                    break
+                except OSError:
+                    continue
+            if len(items) >= limit or timed_out:
+                break
+        return {"items": items, "total": len(items), "examined": examined, "timed_out": timed_out}
+
+    # ---- tool: texture metrics + lossless optimize ----
+
+    def _mod_dir(self, package_id: str) -> Path | None:
+        with self.lock:
+            raw = self.mods.get(package_id) or {}
+        path = raw.get("path")
+        return Path(path) if path else None
+
+    def get_mod_preview(self, package_id: str) -> dict[str, Any]:
+        """Return the mod's About/Preview image as a data URL (cached)."""
+        with self.lock:
+            cached = getattr(self, "_preview_cache", {}).get(package_id)
+            if cached is not None:
+                return cached
+        base = self._mod_dir(package_id)
+        result: dict[str, Any] = {"ok": False, "note": "该模组没有本地目录"}
+        if base is not None:
+            about = base / "About"
+            for name in ("Preview.png", "Preview.jpg", "Preview.jpeg"):
+                candidate = about / name
+                if not candidate.exists():
+                    continue
+                try:
+                    size = candidate.stat().st_size
+                    if size > 8_000_000:
+                        result = {"ok": False, "note": "预览图过大"}
+                        break
+                    mime = "image/png" if candidate.suffix.lower() == ".png" else "image/jpeg"
+                    encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
+                    result = {"ok": True, "data_url": f"data:{mime};base64,{encoded}"}
+                except OSError:
+                    result = {"ok": False, "note": "读取失败"}
+                break
+            else:
+                result = {"ok": False, "note": "无预览图"}
+        with self.lock:
+            if not hasattr(self, "_preview_cache"):
+                self._preview_cache = {}
+            self._preview_cache[package_id] = result
+        return result
+
+    def texture_metrics(self, limit: int = 20) -> dict[str, Any]:
+        per_mod: list[dict[str, Any]] = []
+        deadline = time.perf_counter() + 10.0
+        with self.lock:
+            snapshot = list(self.mods.items())
+        for pid, raw in snapshot:
+            if time.perf_counter() > deadline:
+                break
+            base = raw.get("path")
+            if not base:
+                continue
+            counts = 0
+            total = 0
+            largest: list[tuple[int, str]] = []
+            try:
+                for path in Path(base).rglob("*"):
+                    if not path.is_file() or path.suffix.lower() not in (".png", ".jpg", ".dds"):
+                        continue
+                    size = path.stat().st_size
+                    counts += 1
+                    total += size
+                    largest.append((size, str(path)))
+            except OSError:
+                continue
+            if counts:
+                largest.sort(reverse=True)
+                per_mod.append(
+                    {
+                        "packageId": pid,
+                        "name": raw.get("name", pid),
+                        "files": counts,
+                        "bytes": total,
+                        "largest": [{"path": item[1], "bytes": item[0]} for item in largest[:5]],
+                    }
+                )
+        per_mod.sort(key=lambda item: -item["bytes"])
+        return {"items": per_mod[:limit], "mods_with_textures": len(per_mod)}
+
+    def optimize_textures(self, package_id: str) -> dict[str, Any]:
+        base = self._mod_dir(package_id)
+        if base is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录（演示数据不可优化）"}}
+        try:
+            from PIL import Image
+        except ImportError:
+            return {"ok": False, "error": {"code": "INTERNAL", "message": "缺少 Pillow（uv add pillow）"}}
+        before_total = after_total = files = 0
+        for path in base.rglob("*.png"):
+            try:
+                if path.stat().st_size > 20_000_000:
+                    continue
+                before = path.stat().st_size
+                with Image.open(path) as img:
+                    img.load()
+                    img.save(path, optimize=True)
+                after = path.stat().st_size
+                before_total += before
+                after_total += after
+                files += 1
+            except Exception:
+                continue
+        return {"ok": True, "files": files, "before": before_total, "after": after_total, "saved": before_total - after_total}
+
+    # ---- tool: mod settings file ----
+
+    def _settings_xml_path(self) -> Path | None:
+        if self.paths is None:
+            return None
+        return self.paths.config_dir / "ModSettings.xml"
+
+    def mod_settings_info(self) -> dict[str, Any]:
+        path = self._settings_xml_path()
+        if path is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未检测到游戏配置目录"}}
+        if not path.exists():
+            return {"ok": True, "items": [], "path": str(path), "note": "还没有 ModSettings.xml"}
+        try:
+            import xml.etree.ElementTree as ET
+
+            root = ET.parse(path).getroot()
+        except Exception as exc:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": f"解析失败: {exc}"}}
+        items: list[dict[str, Any]] = []
+        for index, li in enumerate(root.findall("./settings/li")):
+            owner = None
+            for tag in ("settingOwner", "mod", "name", "modName"):
+                text = (li.findtext(tag) or "").strip()
+                if text:
+                    owner = text
+                    break
+            items.append({"index": index, "owner": owner or f"#{index}", "children": len(list(li))})
+        return {"ok": True, "items": items, "path": str(path)}
+
+    def mod_settings_delete(self, owner: str) -> dict[str, Any]:
+        path = self._settings_xml_path()
+        if path is None or not path.exists():
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "ModSettings.xml 不存在"}}
+        import xml.etree.ElementTree as ET
+
+        backup = path.with_suffix(".xml.rimforge-backup")
+        backup.write_bytes(path.read_bytes())
+        tree = ET.parse(path)
+        root = tree.getroot()
+        removed = 0
+        for li in list(root.findall("./settings/li")):
+            texts = [(li.findtext(tag) or "").strip() for tag in ("settingOwner", "mod", "name", "modName")]
+            if owner in texts:
+                settings_node = root.find("./settings")
+                if settings_node is not None:
+                    settings_node.remove(li)
+                removed += 1
+        if removed:
+            tree.write(path, encoding="utf-8", xml_declaration=True)
+        return {"ok": True, "removed": removed, "backup": str(backup)}
+
+    # ---- tool: uninstall residue cleanup ----
+
+    def residue_list(self) -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        for path_str in self.broken_mods:
+            path = Path(path_str)
+            total = 0
+            try:
+                for file in path.rglob("*"):
+                    if file.is_file():
+                        total += file.stat().st_size
+            except OSError:
+                continue
+            items.append({"path": path_str, "bytes": total})
+        items.sort(key=lambda item: -item["bytes"])
+        return {"items": items, "count": len(items)}
+
+    def residue_delete(self, paths: list[str]) -> dict[str, Any]:
+        valid = set(self.broken_mods)
+        removed: list[str] = []
+        for path_str in paths:
+            if path_str not in valid:
+                continue
+            shutil.rmtree(path_str, ignore_errors=True)
+            removed.append(path_str)
+        if removed and self.paths is not None:
+            self.rescan()
+        return {"ok": True, "removed": removed}
+
+    # ---- tool: mod package transfer ----
+
+    def export_mod_zip(self, package_id: str) -> dict[str, Any]:
+        base = self._mod_dir(package_id)
+        if base is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录（演示数据不可导出）"}}
+        export_dir = self.root / "data" / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        target = export_dir / f"{package_id.replace('/', '_')}.zip"
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+            for file in base.rglob("*"):
+                if file.is_file():
+                    zf.write(file, file.relative_to(base.parent))
+        return {"ok": True, "path": str(target), "bytes": target.stat().st_size}
+
+    def import_mod_zip(self, zip_path: str) -> dict[str, Any]:
+        source = Path(zip_path.strip())
+        if not source.exists():
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"找不到压缩包: {zip_path}"}}
+        target_root = self.paths.mods_dir if (self.paths and self.paths.mods_dir) else self.root / "data" / "imports"
+        target_root.mkdir(parents=True, exist_ok=True)
+        try:
+            with zipfile.ZipFile(source) as zf:
+                names = zf.namelist()
+                has_root_about = any(name.lower() in ("about/about.xml", "about\\about.xml") for name in names)
+                prefix = ""
+                if not has_root_about:
+                    tops = {name.split("/")[0] for name in names if "/" in name}
+                    if len(tops) != 1:
+                        return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "压缩包结构无法识别（需要 About/About.xml）"}}
+                    prefix = tops.pop() + "/"
+                zf.extractall(target_root)
+        except zipfile.BadZipFile as exc:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": f"不是有效的 zip: {exc}"}}
+        extracted_to = target_root / prefix.rstrip("/") if prefix else target_root
+        if self.paths is not None:
+            self.rescan()
+        return {"ok": True, "to": str(extracted_to), "files": len(names)}
+
+    # ---- MCP service & keys ----
+
+    def mcp_status(self) -> dict[str, Any]:
+        running = bool(self.mcp_server is not None and getattr(self.mcp_server, "started", False))
+        return {
+            "enabled": self.mcp_server is not None,
+            "running": running,
+            "port": self.mcp_port,
+            "host": "127.0.0.1",
+            "keys": len([key for key in self.keystore.list() if key.active]),
+        }
+
+    def mcp_start_service(self, port: int = 18971) -> dict[str, Any]:
+        from ..mcp.server import make_http_server
+
+        if self.mcp_server is not None and self.mcp_thread is not None and self.mcp_thread.is_alive():
+            return {"ok": True, "port": self.mcp_port, "message": "已在运行"}
+        self.mcp_port = int(port)
+        server, thread = make_http_server(
+            self.build_live_registry(),
+            host="127.0.0.1",
+            port=self.mcp_port,
+            keystore=self.keystore,
+            audit_hook=self.audit_hook,
+        )
+        thread.start()
+        self.mcp_server = server
+        self.mcp_thread = thread
+        return {"ok": True, "port": self.mcp_port}
+
+    def mcp_stop_service(self) -> dict[str, Any]:
+        if self.mcp_server is None:
+            return {"ok": True, "message": "服务未启动"}
+        self.mcp_server.should_exit = True
+        self.mcp_server = None
+        self.mcp_thread = None
+        return {"ok": True}
+
+    def mcp_list_keys(self) -> dict[str, Any]:
+        return {"items": [key.to_public() for key in self.keystore.list()]}
+
+    def mcp_create_key(self, name: str, scope: str = "read") -> dict[str, Any]:
+        scopes = SCOPES_READ_WRITE if scope == "write" else SCOPES_READ
+        key, plaintext = self.keystore.create(name, scopes)
+        return {"ok": True, "key": key.to_public(), "plaintext": plaintext}
+
+    def mcp_revoke_key(self, key_id: str) -> dict[str, Any]:
+        return {"ok": self.keystore.revoke(key_id)}
+
+    # ---- settings / snippets ----
+
+    def get_mcp_snippets(self, port: int = 18971) -> dict[str, Any]:
+        return {
+            "stdio": {"mcpServers": {"rimforge": {"command": "RimForge.exe", "args": ["serve-mcp"]}}},
+            "http": {
+                "mcpServers": {
+                    "rimforge": {"type": "streamable-http", "url": f"http://127.0.0.1:{port}/mcp"}
+                }
+            },
+        }
+
+    def order_token(self) -> str:
+        return version_token(self.active_ids)
+
+
+def _to_domain_mod(raw: dict[str, Any]) -> Mod:
+    source = ModSource.CORE if raw.get("source") == "core" else ModSource(raw.get("source", "local"))
+    return Mod(
+        package_id=raw["package_id"],
+        name=raw.get("name", ""),
+        author=raw.get("author", ""),
+        version=raw.get("version", ""),
+        source=source,
+        dependencies=list(raw.get("dependencies", [])),
+        load_after=list(raw.get("load_after", [])),
+        load_before=list(raw.get("load_before", [])),
+        incompatible_with=list(raw.get("incompatible_with", [])),
+    )
+
+
+__all__ = ["Bridge", "register_read_tools", "register_write_tools", "ReadContext", "WriteContext"]
