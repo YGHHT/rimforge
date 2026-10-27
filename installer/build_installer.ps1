@@ -1,4 +1,4 @@
-# RimForge 安装包构建脚本（Windows PowerShell 5.1+）
+﻿# RimForge 安装包构建脚本（Windows PowerShell 5.1+）
 #
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
@@ -36,9 +36,12 @@ $uv = Find-Tool 'uv' @(
     (Join-Path $env:USERPROFILE '.cargo\bin\uv.exe')
 )
 $iscc = Find-Tool 'iscc' @(
+    'D:\SDK\I7\Inno Setup 7\ISCC.exe',
     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
     'C:\Program Files\Inno Setup 6\ISCC.exe',
-    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+    'C:\Program Files\Inno Setup 7\ISCC.exe',
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe')
 )
 
 if (-not $SkipUi) {
