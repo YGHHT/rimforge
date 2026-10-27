@@ -58,7 +58,7 @@
         <input
           v-model="form.configPath"
           type="text"
-          placeholder="ModsConfig.xml 完整路径"
+          placeholder="ModsConfig.xml 路径（留空自动创建独立配置）"
           class="min-w-0 flex-1 rounded-md border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
         />
         <button
@@ -82,10 +82,11 @@ onMounted(() => modStore.loadInstances())
 const form = reactive({ name: '', configPath: '' })
 
 async function create() {
-  if (!form.name.trim() || !form.configPath.trim()) {
-    toast.warning('名称和 ModsConfig.xml 路径都不能为空')
+  if (!form.name.trim()) {
+    toast.warning('请填写环境名称')
     return
   }
+  // 路径留空时后端自动在 data/profiles/<名称>/ 生成独立空配置
   const res = await modStore.createInstance(form.name, form.configPath)
   if (res?.ok) {
     form.name = ''

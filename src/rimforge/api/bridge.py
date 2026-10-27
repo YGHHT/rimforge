@@ -825,8 +825,21 @@ class Bridge:
         }
 
     def create_instance(self, name: str, config_path: str) -> dict[str, Any]:
+        clean_path = config_path.strip()
+        if not clean_path:
+            # 未填写路径：在 RimForge 数据目录生成一份独立的空配置（便携语义）
+            slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name.strip())[:40] or "env"
+            default_path = self.root / "data" / "profiles" / slug / "ModsConfig.xml"
+            if not default_path.exists():
+                default_path.parent.mkdir(parents=True, exist_ok=True)
+                default_path.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>' + "\n"
+                    "<ModsConfigData><version>1.6</version><activeMods></activeMods></ModsConfigData>",
+                    encoding="utf-8",
+                )
+            clean_path = str(default_path)
         try:
-            instance = self.instances.add(name, config_path)
+            instance = self.instances.add(name, clean_path)
         except ValueError as exc:
             return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(exc)}}
         return {"ok": True, "instance": instance.to_public()}
