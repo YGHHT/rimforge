@@ -67,6 +67,7 @@
             <button type="button" class="rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="modStore.exportOrder('text')">文本列表</button>
             <button type="button" class="rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="modStore.exportOrder('json')">JSON</button>
             <button type="button" class="rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="modStore.exportOrder('csv')">CSV</button>
+            <button type="button" class="rounded-md bg-accent-cool/15 px-2.5 py-1 text-xs font-bold text-accent-cool hover:bg-accent-cool/25" title="六格式完整导入导出在传输页" @click="ui.navigate('transfer')">完整传输 →</button>
           </div>
         </div>
         <div class="rounded-md border border-border-base bg-bg-muted p-3">
@@ -131,10 +132,12 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
+import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 
 const modStore = useModStore()
+const ui = useUiStore()
 onMounted(() => modStore.loadSnapshots())
 
 const tabs = [
