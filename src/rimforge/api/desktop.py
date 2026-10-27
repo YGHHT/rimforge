@@ -43,7 +43,7 @@ def run_desktop(debug: bool = False) -> int:
     bridge = Bridge()
     from ..core.log_setup import setup_logging
 
-    setup_logging(bridge.root, debug=debug)
+    setup_logging(bridge.root / "data", debug=debug)
     # WebView2 会因注册表缺失 .js/.css 的 MIME 类型（按 text/plain 返回）拒绝执行脚本；
     # file:// 入口路径含中文/空格/#/% 时解析也不稳定，统一用 as_uri() 规范编码。
     import mimetypes

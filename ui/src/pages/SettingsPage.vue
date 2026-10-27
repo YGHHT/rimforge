@@ -148,8 +148,16 @@
             <p class="break-all font-mono text-[0.65rem] text-text-dim">data/（ModsConfig.xml、快照、MCP 密钥）</p>
           </div>
           <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
-            <input type="checkbox" disabled class="accent-[rgb(224,139,62)]" />
-            调试模式（devtools 与详细日志，待接入）
+            <input
+              type="checkbox"
+              class="accent-[rgb(224,139,62)]"
+              :checked="!!modStore.settings?.debug"
+              @change="modStore.saveSetting('debug', $event.target.checked)"
+            />
+            <span>
+              调试模式（详细日志写入 data/logs/rimforge.log）
+              <span class="block text-[0.6rem] text-text-subtle">演示模式默认开启；诊断页「应用日志」可实时查看</span>
+            </span>
           </label>
         </div>
 

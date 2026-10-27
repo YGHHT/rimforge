@@ -192,6 +192,10 @@ class Bridge:
         else:
             self.mode = "demo"
             self.paths = None
+            # 演示模式：调试日志默认全开，日志类信息全部就位，便于排查与展示
+            from ..core.log_setup import setup_logging as _setup_logging
+
+            _setup_logging(self.root / "data", debug=True)
             self.mods_config = self.root / "data" / "ModsConfig.xml"
             self.mods_config.parent.mkdir(parents=True, exist_ok=True)
             if not self.mods_config.exists():
@@ -204,7 +208,8 @@ class Bridge:
             self.snapshots = SnapshotService(self.root / "data" / "backups")
             self.mods, initial = _demo_mods()
             self.active_ids = list(initial)
-            self.log_files = {}
+            self.log_files = {"Player.log（演示）": DEMO_LOG}
+            self.log_paths = {"Player.log（演示）": self.root / "data" / "logs" / "Player.log（演示）"}
 
         # Live state shared with the MCP tool layer: contexts must hold these
         # exact objects, so mutations stay visible to both UI and MCP.
@@ -221,6 +226,8 @@ class Bridge:
                 "<activeMods></activeMods></ModsConfigData>",
                 encoding="utf-8",
             )
+        if self.mode == "demo" and self.get_setting("debug") is None:
+            self.save_settings({"debug": True})
         self.instances.ensure_default("演示环境", demo_config)
         default_instance = self.instances.ensure_default(
             "默认环境" if self.mode == "real" else "演示环境", self.mods_config
@@ -284,6 +291,10 @@ class Bridge:
         tmp = self.settings_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.settings_path)
+        if "debug" in (payload or {}):
+            from ..core.log_setup import set_debug
+
+            set_debug(bool(payload["debug"]))
         return {"ok": True, "settings": data}
 
     # ---- user rules ----
