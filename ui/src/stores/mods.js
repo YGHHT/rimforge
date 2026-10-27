@@ -715,6 +715,11 @@ export const useModStore = defineStore('mods', {
       if (res?.ok) toast.success(`已备份到 ${res.archive}`)
       return res
     },
+    async openLogsDir() {
+      const res = await call('open_logs_dir')
+      if (!res?.ok) toast.error(res?.error?.message || '无法打开日志目录')
+      return res
+    },
     async importModZip(zipPath) {
       const res = await call('import_mod_zip', zipPath)
       if (res?.ok) {

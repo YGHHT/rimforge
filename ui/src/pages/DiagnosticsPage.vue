@@ -204,7 +204,10 @@ const tabs = [
   { id: 'graph', label: '依赖图' },
   { id: 'applog', label: '应用日志' },
 ]
-const active = ref('log')
+const active = computed({
+  get: () => ui.diagnosticsTab,
+  set: (value) => { ui.diagnosticsTab = value },
+})
 const activeFile = ref('')
 const chosenLevels = ref([])
 const logQuery = ref('')

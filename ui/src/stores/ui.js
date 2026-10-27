@@ -66,6 +66,7 @@ export const useUiStore = defineStore('ui', {
     rulesOpen: false,
     firstRunOpen: false,
     sortConflictOpen: false,
+    diagnosticsTab: 'log',
   }),
   getters: {
     navGroups: (state) => {

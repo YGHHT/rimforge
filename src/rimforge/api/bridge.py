@@ -695,6 +695,15 @@ class Bridge:
             return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": f"JSON 解析失败：{exc}"}}
         return {"ok": True, "collection": collection.to_public()}
 
+    def open_logs_dir(self) -> dict[str, Any]:
+        path = self.root / "data" / "logs"
+        path.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(path))
+        except OSError as exc:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
+        return {"ok": True, "path": str(path)}
+
     def open_exports_dir(self) -> dict[str, Any]:
         path = self.root / "data" / "exports"
         path.mkdir(parents=True, exist_ok=True)
