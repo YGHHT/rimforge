@@ -144,6 +144,15 @@
       </div>
     </div>
 
+    <!-- 应用日志 -->
+    <div v-else-if="active === 'applog'" class="flex-1 overflow-y-auto p-2">
+      <div class="mb-2 flex items-center gap-2">
+        <span class="text-[0.65rem] text-text-subtle">{{ modStore.appLog.path }}</span>
+        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="loadAppLog">刷新</button>
+      </div>
+      <pre class="whitespace-pre-wrap rounded-md bg-bg-deep p-2 font-mono text-[0.6rem] leading-4 text-text-dim">{{ appLogText || '暂无应用日志' }}</pre>
+    </div>
+
     <!-- 依赖图 -->
     <div v-else class="flex-1 overflow-y-auto p-3">
       <p class="mb-2 text-[0.65rem] text-text-subtle">箭头方向：模组 → 其依赖的模组。红色表示依赖未启用。</p>
@@ -176,10 +185,11 @@ onMounted(async () => {
 })
 
 const tabs = [
-  { id: 'log', label: '日志' },
+  { id: 'log', label: '游戏日志' },
   { id: 'attribution', label: '错误归因' },
   { id: 'troubleshoot', label: '故障排除' },
   { id: 'graph', label: '依赖图' },
+  { id: 'applog', label: '应用日志' },
 ]
 const active = ref('log')
 const activeFile = ref('')
@@ -222,7 +232,14 @@ const levels = [
 
 watch(active, (tab) => {
   if (tab === 'attribution' && activeFile.value) modStore.loadErrorSummary(activeFile.value)
+  if (tab === 'applog') loadAppLog()
 })
+
+const appLogText = computed(() => (modStore.appLog?.lines || []).join('\n'))
+
+async function loadAppLog() {
+  await modStore.getAppLog(300)
+}
 
 async function openFile(name) {
   activeFile.value = name

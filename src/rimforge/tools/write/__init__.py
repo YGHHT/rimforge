@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from ...core.errors import ErrorCode, RimForgeError
-from ...core.models import Mod
+from ...core.models import EffectiveRules, Mod, ModRule
 from ...core.plan import PlanPayload, PlanStore
 from ...core.rules import merge_rules, rules_from_mod
 from ...core.sorter import build_issues_payload, sort_mods
@@ -36,6 +36,11 @@ class ListSnapshotsArgs(BaseModel):
     limit: int = 50
 
 
+class AddUserRulesArgs(BaseModel):
+    constraints: list[dict[str, Any]] = Field(default_factory=list)
+    confirm: bool = False
+
+
 class WriteContext:
     """Everything write tools need: current order, mods, snapshot store."""
 
@@ -45,18 +50,20 @@ class WriteContext:
         store: LoadOrderStore,
         snapshots: SnapshotService,
         plan_store: PlanStore | None = None,
-        user_rules: dict[str, list] | None = None,
+        user_rules: dict[str, list[ModRule]] | None = None,
+        rules_store: Any | None = None,
     ) -> None:
         self.mods = mods
         self.store = store
         self.snapshots = snapshots
         self.plan_store = plan_store or PlanStore()
         self.user_rules = user_rules or {}
+        self.rules_store = rules_store
 
-    def merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, list]:
+    def merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, EffectiveRules]:
         """Per-mod rules including persisted user rules."""
         mods = mods if mods is not None else self.mods
-        rules: dict[str, list] = {}
+        rules: dict[str, EffectiveRules] = {}
         for pid, mod in mods.items():
             lists = [rules_from_mod(mod)]
             extra = self.user_rules.get(pid)
@@ -179,6 +186,81 @@ def register_write_tools(
             "safety_snapshot_id": safety.snapshot_id,
         }
 
+    def add_user_rules(
+        constraints: list[dict[str, Any]], confirm: bool = False
+    ) -> dict[str, Any]:
+        """Apply AI-suggested soft constraints (BetterModSort contract).
+
+        Each constraint: ``{package_id, loadBefore?, loadAfter?, incompatibleWith?}``.
+        Unknown package ids land in ``warnings`` but never block; rules persist
+        in ``data/user_rules.json`` and merge below native rules.
+        """
+        if context.rules_store is None:
+            raise RimForgeError(
+                ErrorCode.INVALID_ARGUMENT, "user rules store is not wired into this context"
+            )
+        if not constraints:
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "constraints must not be empty")
+        if not confirm:
+            raise RimForgeError(
+                ErrorCode.TOOL_NEEDS_CONFIRMATION,
+                "add_user_rules requires confirm=true",
+            )
+        applied = 0
+        warnings: list[str] = []
+        for constraint in constraints:
+            owner = normalize_package_id(str(constraint.get("package_id", "")))
+            if not owner:
+                warnings.append("constraint missing package_id, skipped")
+                continue
+            if owner not in context.mods:
+                warnings.append(f"unknown mod: {owner}（规则已写入，排序时不生效）")
+            for key in ("loadBefore", "loadAfter", "incompatibleWith"):
+                targets = constraint.get(key) or []
+                if isinstance(targets, str):
+                    targets = [targets]
+                for target in targets:
+                    clean = normalize_package_id(str(target))
+                    if not clean:
+                        continue
+                    context.rules_store.add(owner, key, clean)
+                    applied += 1
+        return {
+            "applied": applied,
+            "warnings": warnings,
+            "rules": context.rules_store.all(),
+        }
+
+    def remove_user_rules(
+        constraints: list[dict[str, Any]], confirm: bool = False
+    ) -> dict[str, Any]:
+        """Remove soft constraints previously added by add_user_rules."""
+        if context.rules_store is None:
+            raise RimForgeError(
+                ErrorCode.INVALID_ARGUMENT, "user rules store is not wired into this context"
+            )
+        if not constraints:
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "constraints must not be empty")
+        if not confirm:
+            raise RimForgeError(
+                ErrorCode.TOOL_NEEDS_CONFIRMATION,
+                "remove_user_rules requires confirm=true",
+            )
+        removed = 0
+        for constraint in constraints:
+            owner = normalize_package_id(str(constraint.get("package_id", "")))
+            if not owner:
+                continue
+            for key in ("loadBefore", "loadAfter", "incompatibleWith"):
+                targets = constraint.get(key) or []
+                if isinstance(targets, str):
+                    targets = [targets]
+                for target in targets:
+                    clean = normalize_package_id(str(target))
+                    if clean and context.rules_store.remove(owner, key, clean):
+                        removed += 1
+        return {"removed": removed, "rules": context.rules_store.all()}
+
     def list_snapshots(limit: int = 50) -> dict[str, Any]:
         return {
             "items": [vars(snapshot) for snapshot in context.snapshots.list(limit=limit)]
@@ -221,6 +303,22 @@ def register_write_tools(
             idempotent=False,
         ),
         ToolSpec(
+            name="add_user_rules",
+            description="Add AI-suggested soft constraints (loadBefore/loadAfter/incompatibleWith) for a package. Requires confirm=true.",
+            handler=add_user_rules,
+            input_model=AddUserRulesArgs,
+            scopes=write_scope,
+            read_only=False,
+        ),
+        ToolSpec(
+            name="remove_user_rules",
+            description="Remove user rules previously added. Requires confirm=true.",
+            handler=remove_user_rules,
+            input_model=AddUserRulesArgs,
+            scopes=write_scope,
+            read_only=False,
+        ),
+        ToolSpec(
             name="list_snapshots",
             description="List stored load-order snapshots.",
             handler=list_snapshots,
@@ -232,8 +330,3 @@ def register_write_tools(
         registry.register(spec)
 
 
-def _unused(value: Any) -> None:  # pragma: no cover
-    _ = value
-
-
-field_unused = Field(default_factory=list)  # keep import used for schema parity

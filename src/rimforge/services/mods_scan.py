@@ -38,7 +38,7 @@ def _referenced(root: ET.Element, tag: str) -> list[str]:
     return values
 
 
-def parse_about(about_path: Path, source: str) -> dict | None:
+def parse_about(about_path: Path, source: str) -> dict[str, object] | None:
     """Parse one About.xml into a mod dict, or None when unusable."""
     try:
         root = ET.parse(about_path).getroot()
@@ -59,16 +59,26 @@ def parse_about(about_path: Path, source: str) -> dict | None:
         "load_before": _referenced(root, "loadBefore"),
         "incompatible_with": _referenced(root, "incompatibleWith"),
         "path": str(about_path.parent.parent),
+        "preview_path": _preview_path(about_path.parent.parent),
     }
+
+
+def _preview_path(mod_root: Path) -> str:
+    """Return About/Preview.png when present; empty string otherwise."""
+    for name in ("Preview.png", "preview.png"):
+        candidate = mod_root / "About" / name
+        if candidate.exists():
+            return str(candidate)
+    return ""
 
 
 def scan_mods(
     data_dir: Path | None,
     local_dir: Path | None,
     workshop_dir: Path | None,
-) -> tuple[dict[str, dict], list[str]]:
+) -> tuple[dict[str, dict[str, object]], list[str]]:
     """Return (mods by lowercase packageId, skipped folders)."""
-    mods: dict[str, dict] = {}
+    mods: dict[str, dict[str, object]] = {}
     broken: list[str] = []
 
     def scan_dir(base: Path | None, source: str, max_depth: int = 0) -> None:
@@ -80,7 +90,7 @@ def scan_mods(
             about = folder / "About" / "About.xml"
             mod = parse_about(about, source) if about.exists() else None
             if mod is not None:
-                mods[mod["package_id"]] = mod
+                mods[str(mod["package_id"])] = mod
             elif max_depth > 0:
                 scan_dir(folder, source, max_depth - 1)
             else:

@@ -7,6 +7,7 @@ as a portable ``.rfcollection.json`` file.
 
 from __future__ import annotations
 
+import builtins
 import json
 import re
 import uuid
@@ -45,7 +46,7 @@ class Collection:
     created_at: str = ""
     mods: list[CollectionMod] = field(default_factory=list)
 
-    def to_public(self) -> dict:
+    def to_public(self) -> dict[str, object]:
         return {
             "id": self.id,
             "name": self.name,
@@ -55,7 +56,7 @@ class Collection:
             "mods": [asdict(mod) for mod in self.mods],
         }
 
-    def to_payload(self) -> dict:
+    def to_payload(self) -> dict[str, object]:
         return {
             "schema": SCHEMA,
             "name": self.name,
@@ -71,7 +72,7 @@ class CollectionStore:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def _load(self) -> list[Collection]:
+    def _load(self) -> builtins.list[Collection]:
         if not self.path.exists():
             return []
         try:
@@ -87,20 +88,20 @@ class CollectionStore:
                 continue
         return collections
 
-    def _save(self, collections: list[Collection]) -> None:
+    def _save(self, collections: builtins.list[Collection]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"collections": [asdict(collection) for collection in collections]}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
-    def list(self) -> list[Collection]:
+    def list(self) -> builtins.list[Collection]:
         return self._load()
 
     def get(self, collection_id: str) -> Collection | None:
         return next((item for item in self._load() if item.id == collection_id), None)
 
-    def create(self, name: str, description: str, mods: list[CollectionMod]) -> Collection:
+    def create(self, name: str, description: str, mods: builtins.list[CollectionMod]) -> Collection:
         clean = name.strip()
         if not clean:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "collection name is required")
@@ -124,7 +125,7 @@ class CollectionStore:
         self._save(kept)
         return True
 
-    def import_payload(self, payload: dict) -> Collection:
+    def import_payload(self, payload: dict[str, object]) -> Collection:
         """Validate and store an exported collection payload."""
         if not isinstance(payload, dict):
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "collection payload must be an object")
@@ -135,7 +136,8 @@ class CollectionStore:
         if not name:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "collection name is required")
         mods: list[CollectionMod] = []
-        for item in payload.get("mods") or []:
+        raw_mods = payload.get("mods")
+        for item in (raw_mods if isinstance(raw_mods, list) else []):
             if not isinstance(item, dict):
                 continue
             package_id = str(item.get("package_id") or item.get("packageId") or "").strip()

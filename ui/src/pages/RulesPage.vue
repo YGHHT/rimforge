@@ -73,7 +73,35 @@
           </div>
           <p v-if="!modStore.userRules.length" class="p-4 text-center text-xs text-text-subtle">还没有用户规则，在右侧添加。</p>
         </template>
+        <!-- 社区规则库 -->
+        <template v-else-if="activeSource === 'community'">
+          <div
+            v-for="(rule, index) in communityRules"
+            :key="index"
+            class="flex w-full items-center gap-2 border-b border-border-base/50 px-3 py-1.5 text-xs text-text-dim"
+          >
+            <span class="rounded px-1 text-[0.6rem]" :class="typeClass(rule.type)">{{ rule.type }}</span>
+            <span class="min-w-0 flex-1 truncate">{{ rule.owner }}</span>
+            <span class="text-text-subtle">→</span>
+            <span class="min-w-0 flex-1 truncate font-mono text-[0.65rem]">{{ rule.target }}</span>
+            <span v-if="rule.comment" class="w-32 truncate text-[0.6rem] text-text-subtle" :title="rule.comment">{{ rule.comment }}</span>
+          </div>
+          <p v-if="!communityRules.length" class="p-4 text-center text-xs text-text-subtle">
+            社区规则库未安装——在「工具 → 规则库管理」中更新获取社区维护的数千条规则。
+          </p>
+        </template>
         <p v-else class="p-4 text-center text-xs text-text-subtle">该来源暂无规则（待社区规则库接入）。</p>
+      </div>
+      <!-- 冲突面板 -->
+      <div v-if="conflicts.length" class="max-h-44 overflow-auto border-t border-border-base p-2">
+        <div class="mb-1 flex items-center gap-2">
+          <span class="text-[0.65rem] font-bold text-accent-danger">规则冲突（{{ conflicts.length }}）</span>
+          <button class="ml-auto rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] hover:bg-bg-hover" @click="modStore.loadRuleConflicts()">刷新</button>
+        </div>
+        <div v-for="conflict in conflicts" :key="conflict.id" class="mb-1 rounded border border-accent-danger/30 bg-accent-danger/5 p-1.5 text-[0.6rem]">
+          <span class="rounded bg-accent-danger/15 px-1 font-bold">{{ conflict.type }}</span>
+          <span class="ml-1 text-text-dim">{{ conflict.message }}</span>
+        </div>
       </div>
     </section>
 
@@ -168,6 +196,8 @@ const ui = useUiStore()
 onMounted(() => {
   modStore.loadWorkspace()
   modStore.loadUserRules()
+  modStore.loadCommunityRulesDb()
+  modStore.loadRuleConflicts()
 })
 
 const activeSource = ref('mod')
@@ -178,10 +208,13 @@ const form = reactive({ owner: '', type: 'loadAfter', target: '' })
 const sources = computed(() => [
   { id: 'mod', label: '模组自带', count: rules.value.length },
   { id: 'user', label: '用户', count: modStore.userRules.length },
+  { id: 'community', label: '社区库', count: modStore.communityRules.length },
   { id: 'builtin', label: '内置', count: 0 },
-  { id: 'community', label: '社区', count: 0 },
   { id: 'dynamic', label: '动态（会话）', count: 0 },
 ])
+
+const communityRules = computed(() => modStore.communityRules || [])
+const conflicts = computed(() => modStore.ruleConflicts || [])
 
 const rules = computed(() => {
   const list = []

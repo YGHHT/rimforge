@@ -75,12 +75,13 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 
 - **A 清场**：git 基线、删 litellm、修 test_paths 回归、ruff/mypy 清零、文档。✅
 - **B 框架+底座**：外壳三层、16 页占位、缩略图服务、log_setup、rules_db、user_data、
-  load_order_formats、grep、residue 扫描、workspace 聚合、audit API。
-- **C 核心页**：排序三栏 / 模组 / 规则 / 工作台。
-- **D 维护页 + MCP 闭环**：watchdog 实时 tail + since_token、DLL 归因 + 错误历史、
-  add_user_rules/remove_user_rules、诊断 / AI 控制台 / 更新页、stdio 冒烟。
-- **E 功能页**：文件搜索 / 残留清理 / 传输 / 数据 + 工具增强。
-- **F 重后端 + 收尾**：贴图优化 / 补全 / 设置十 tab / 引导；全量回归；README；tag。
+  load_order_formats、grep、residue 扫描、workspace 聚合、audit API。✅
+- **C 核心页**：排序三栏（详情/停用/活跃）/ 模组（视图+用户数据）/ 规则（社区库+冲突）/ 工作台。✅
+- **D 维护页 + MCP 闭环**：DLL 归因（Assemblies 索引）+ 错误历史、add_user_rules/remove_user_rules、
+  诊断（含应用日志 tab）/ AI 控制台 / 更新页（本地版本检测）。✅
+  （watchdog 实时 tail 与 since_token 增量读取为后续增量项）
+- **E 功能页**：文件搜索 / 残留清理 / 传输（六格式）/ 数据 + 工具（规则库管理卡）。✅
+- **F 重后端 + 收尾**：贴图优化 / 补全 / 设置多 tab / 引导；全量回归（44 测试/ruff/mypy/build 全绿）。✅
 
 ## 后续展望（未排期）
 

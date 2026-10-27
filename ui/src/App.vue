@@ -12,6 +12,7 @@
     <HelpOverlay v-model:open="ui.helpOpen" />
     <RulesOverlay v-model:open="ui.rulesOpen" />
     <FirstRunSetup v-model:open="ui.firstRunOpen" />
+    <ConflictResolver />
   </div>
 </template>
 
@@ -35,18 +36,37 @@ import ToolsPage from './pages/ToolsPage.vue'
 import UpdatesPage from './pages/UpdatesPage.vue'
 import DataPage from './pages/DataPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
+import RulesPage from './pages/RulesPage.vue'
+import WorkspacePage from './pages/WorkspacePage.vue'
+import AiConsolePage from './pages/AiConsolePage.vue'
+import FileSearchPage from './pages/FileSearchPage.vue'
+import ResiduePage from './pages/ResiduePage.vue'
+import SupplementPage from './pages/SupplementPage.vue'
+import TexturePage from './pages/TexturePage.vue'
+import TransferPage from './pages/TransferPage.vue'
+import GuidePage from './pages/GuidePage.vue'
+import ConflictResolver from './components/ConflictResolver.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
 
 const PAGE_COMPONENTS = {
+  workspace: WorkspacePage,
   sorting: SortingPage,
   inventory: InventoryPage,
+  rules: RulesPage,
   diagnostics: DiagnosticsPage,
-  tools: ToolsPage,
   updates: UpdatesPage,
+  supplement: SupplementPage,
+  residue: ResiduePage,
+  texture: TexturePage,
+  transfer: TransferPage,
+  filesearch: FileSearchPage,
   data: DataPage,
+  ai: AiConsolePage,
+  tools: ToolsPage,
   settings: SettingsPage,
+  guide: GuidePage,
 }
 
 const activePageComponent = computed(() => PAGE_COMPONENTS[ui.activePage] || SortingPage)

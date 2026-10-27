@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import ClassVar
+from pathlib import Path
+from typing import Any, ClassVar
 
 from ...core.models import LogBlock, LogLevel
 
@@ -101,6 +102,60 @@ class FilePathEnricher(Enricher):
             evidence="; ".join([*files[:3], *namespaces]),
             suspect_mods=_mods_in(message + details),
         )
+
+
+def build_assembly_index(mods: dict[str, Any]) -> dict[str, str]:
+    """Map lower-case assembly (DLL) names to owning package ids.
+
+    Behaviour follows BetterModSort's ``DllLookupTool`` (Apache-2.0): scan each
+    installed mod's ``Assemblies/`` folder so error stack frames can be mapped
+    back to the mod that shipped the DLL.
+    """
+    index: dict[str, str] = {}
+    for package_id, mod in mods.items():
+        mod_path = getattr(mod, "path", None) or (mod.get("path") if isinstance(mod, dict) else None)
+        if not mod_path:
+            continue
+        assemblies_dir = Path(mod_path) / "Assemblies"
+        if not assemblies_dir.exists():
+            continue
+        try:
+            for dll in assemblies_dir.glob("*.dll"):
+                index.setdefault(dll.stem.lower(), package_id)
+        except OSError:
+            continue
+    return index
+
+
+class AssemblyNameEnricher(Enricher):
+    """Attribute errors via DLL/assembly names found in stack traces."""
+
+    kind = "dll_stack_frame"
+
+    def __init__(self, assembly_index: dict[str, str]) -> None:
+        self._index = {name.lower(): pid for name, pid in assembly_index.items()}
+
+    def match(self, message: str, details: str) -> Attribution | None:
+        if not self._index:
+            return None
+        text = message + "\n" + (details or "")
+        suspects: list[str] = []
+        evidence: list[str] = []
+        for token in set(ASSEMBLY_TOKEN.findall(text)):
+            pid = self._index.get(token.lower())
+            if pid and pid not in suspects:
+                suspects.append(pid)
+                evidence.append(token)
+        if not suspects:
+            return None
+        return Attribution(
+            kind=self.kind,
+            evidence="; ".join(evidence[:5]),
+            suspect_mods=suspects[:10],
+        )
+
+
+ASSEMBLY_TOKEN = re.compile(r"\b([A-Za-z_][A-Za-z0-9_.]{2,48}\.(?:dll|exe))\b")
 
 
 class CombatExtendedErrorEnricher(Enricher):

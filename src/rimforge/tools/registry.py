@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -60,11 +61,11 @@ class ToolRegistry:
         except KeyError as exc:
             raise RimForgeError(ErrorCode.NOT_FOUND, f"unknown tool: {name}") from exc
 
-    def list(self) -> list[ToolSpec]:
+    def list(self) -> builtins.list[ToolSpec]:
         """Return tools sorted by name for stable output."""
         return [self._tools[name] for name in sorted(self._tools)]
 
-    def names(self) -> list[str]:
+    def names(self) -> builtins.list[str]:
         return sorted(self._tools)
 
     def call(

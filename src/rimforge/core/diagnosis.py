@@ -86,9 +86,7 @@ def check_missing_dependencies(
                     "missing_dependency",
                     [package_id, *missing],
                     f"{package_id} is missing dependencies: {', '.join(missing)}",
-                    suggested_actions=[
-                        {"type": "enable_mod", "package_id": dep} for dep in missing
-                    ],
+                    suggested_actions=[f"启用缺失依赖 {dep}" for dep in missing],
                 )
             )
     return issues
@@ -100,7 +98,7 @@ def check_incompatibilities(
 ) -> list[Issue]:
     """Report mutually incompatible active mods."""
     active = {package_id.lower() for package_id in active_ids}
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, ...]] = set()
     issues: list[Issue] = []
     for package_id, effective in rules.items():
         if package_id not in active:
@@ -119,7 +117,7 @@ def check_incompatibilities(
                         "incompatible",
                         [pair[0], pair[1]],
                         f"{pair[0]} is incompatible with {pair[1]}",
-                        suggested_actions=[{"type": "disable_mod", "package_id": pair[1]}],
+                        suggested_actions=[f"停用 {pair[1]} 或寻找兼容补丁"],
                     )
                 )
     return issues

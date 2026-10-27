@@ -1,6 +1,48 @@
 <template>
   <div class="flex h-full w-full gap-1">
-      <!-- 左：停用列表（库） -->
+      <!-- 左：选中模组详情（缩略图 + 元数据） -->
+      <section class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
+        <div class="border-b border-border-base px-3 py-2 text-xs font-bold text-text-dim">模组详情</div>
+        <div class="flex-1 overflow-y-auto p-2 text-xs text-text-dim">
+          <template v-if="selectedMod">
+            <img
+              v-if="selectedPreview"
+              :src="selectedPreview"
+              class="mb-2 w-full rounded-md border border-border-base object-cover"
+              loading="lazy"
+            />
+            <div v-else class="mb-2 flex h-28 items-center justify-center rounded-md border border-dashed border-border-base text-[0.65rem] text-text-subtle">无预览图</div>
+            <p class="text-sm font-bold text-text-main">{{ selectedMod.name }}</p>
+            <dl class="mt-1.5 space-y-1 text-[0.65rem]">
+              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">包 ID</dt><dd class="min-w-0 break-all font-mono">{{ selectedMod.packageId }}</dd></div>
+              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">作者</dt><dd class="min-w-0 break-all">{{ selectedMod.author || '—' }}</dd></div>
+              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">版本</dt><dd>{{ selectedMod.version || '—' }}</dd></div>
+              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">来源</dt><dd>
+                <span class="rounded bg-bg-active px-1 text-[0.6rem]">{{ selectedMod.source }}</span>
+                <span v-if="positionOf(selectedMod.packageId)" class="ml-1 text-text-subtle">#{{ positionOf(selectedMod.packageId) }}</span>
+              </dd></div>
+              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">标签</dt><dd>
+                <span v-if="selectedUserData.tags?.length" class="flex flex-wrap gap-0.5">
+                  <span v-for="tag in selectedUserData.tags" :key="tag" class="rounded bg-bg-active px-1">{{ tag }}</span>
+                </span>
+                <button v-else class="text-accent-cool underline" @click="ui.navigate('inventory')">去添加</button>
+              </dd></div>
+            </dl>
+            <div v-if="userDataNote" class="mt-1.5 rounded bg-bg-muted p-1.5 text-[0.65rem] text-text-subtle">{{ userDataNote }}</div>
+            <div class="mt-2 grid grid-cols-2 gap-1">
+              <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.rulesOpen = true">规则</button>
+              <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('inventory')">模组页</button>
+              <button class="col-span-2 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('diagnostics')">依赖与诊断</button>
+            </div>
+          </template>
+          <div v-else class="flex h-full flex-col items-center justify-center gap-2 text-center">
+            <p class="text-[0.7rem] text-text-subtle">点击任意模组行查看详情</p>
+            <p class="text-[0.6rem] text-text-subtle">拖拽调整顺序 · 右键更多操作 · Ctrl+S 保存</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 中：停用列表（库） -->
       <section
         class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
         @dragover="onSectionDragOver"
@@ -55,7 +97,7 @@
         </div>
       </section>
 
-      <!-- 中：启用列表（排序主区） -->
+      <!-- 右：启用列表（排序主区） -->
       <section
         class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
         @dragover="onSectionDragOver"
@@ -162,7 +204,7 @@
         </div>
       </section>
 
-      <!-- 右：侧栏（标签 + 操作按钮组） -->
+      <!-- 最右：侧栏（标签 + 操作按钮组） -->
       <section class="flex w-64 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="flex gap-1 border-b border-border-base p-1">
           <TabButton v-for="tab in tabs" :key="tab.id" :active="ui.sidebarTab === tab.id" @click="ui.sidebarTab = tab.id">
@@ -445,7 +487,11 @@ onMounted(() => {
   modStore.loadWorkspace()
   modStore.loadIssues()
   modStore.loadSnapshots()
-  if (ui.selectedModId) selectedId.value = ui.selectedModId
+  void modStore.loadThumbnails()
+  if (ui.selectedModId) {
+    selectedId.value = ui.selectedModId
+    void loadPreview(ui.selectedModId)
+  }
   window.addEventListener('click', closeCtx)
   window.addEventListener('blur', closeCtx)
 })
@@ -536,6 +582,25 @@ function issueTooltip(mod) {
 function select(packageId) {
   selectedId.value = packageId
   ui.selectedModId = packageId
+  void loadPreview(packageId)
+}
+
+// ---- 详情面板 ----
+const selectedMod = computed(() => {
+  const pool = [...modStore.activeMods, ...modStore.inactiveMods]
+  return pool.find((mod) => mod.packageId === selectedId.value) || null
+})
+const selectedPreview = ref('')
+const selectedUserData = ref({})
+const userDataNote = computed(() => selectedUserData.value.note || '')
+async function loadPreview(packageId) {
+  selectedPreview.value = modStore.thumbnails[packageId] || ''
+  if (!selectedPreview.value) {
+    const res = await modStore.getModPreview(packageId)
+    if (res?.url) selectedPreview.value = res.url
+    else if (res?.data_url) selectedPreview.value = res.data_url
+  }
+  selectedUserData.value = (await modStore.getUserData(packageId)) || {}
 }
 
 function startDrag(packageId, from, event) {

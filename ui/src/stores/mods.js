@@ -30,6 +30,14 @@ export const useModStore = defineStore('mods', {
     collections: [],
     audit: [],
     undoStack: [],
+    workspaceSummary: null,
+    thumbnails: {},
+    communityRules: [],
+    ruleConflicts: [],
+    userData: {},
+    versionReport: null,
+    appLog: { lines: [], path: '' },
+    pendingSortConflict: null,
     redoStack: [],
   }),
   getters: {
@@ -538,6 +546,78 @@ export const useModStore = defineStore('mods', {
     },
     async exportModZip(packageId) {
       return call('export_mod_zip', packageId)
+    },
+    // ---- 批次 B/C/D 新能力 ----
+    async loadWorkspaceSummary() {
+      const res = await call('get_workspace_summary')
+      if (res) this.workspaceSummary = res
+      return res
+    },
+    async loadThumbnails() {
+      const res = await call('get_mod_thumbnails')
+      if (res?.items) this.thumbnails = res.items
+      return res
+    },
+    async rulesDbStatus() {
+      return call('rules_db_status')
+    },
+    async rulesDbUpdate() {
+      const res = await call('rules_db_update')
+      if (res?.ok) toast.success(`社区规则库已更新：${res.entry_count ?? res.entries_parsed ?? 0} 条`)
+      else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async loadCommunityRulesDb() {
+      const res = await call('get_community_rules_db')
+      if (res?.items) this.communityRules = res.items
+      return res
+    },
+    async loadRuleConflicts() {
+      const res = await call('get_rule_conflicts')
+      if (res?.items) this.ruleConflicts = res.items
+      return res
+    },
+    async getUserData(packageId) {
+      return call('get_user_data', packageId)
+    },
+    async setUserData(packageId, fields) {
+      const res = await call('set_user_data', packageId, fields)
+      if (res?.ok) {
+        this.userData = { ...this.userData, [packageId]: res.record }
+        toast.success('已保存')
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async loadUserDataAll() {
+      const res = await call('get_user_data_all')
+      if (res?.items) this.userData = res.items
+      return res
+    },
+    async searchContentV2(query, scope, extensions, regex, caseSensitive) {
+      return call('search_content_v2', query, scope, extensions, regex, caseSensitive)
+    },
+    async versionCheck() {
+      const res = await call('version_check')
+      if (res?.items) this.versionReport = res
+      return res
+    },
+    async importOrderV2(fmt, text, apply) {
+      const res = await call('import_order_v2', fmt, text, apply)
+      if (res?.ok && apply) {
+        await this.loadWorkspace()
+        toast.success(`已应用 ${res.applied} 项`)
+      }
+      return res
+    },
+    async getAppLog(tail = 200) {
+      const res = await call('get_app_log', tail)
+      if (res) this.appLog = res
+      return res
+    },
+    async auditLog(limit = 50) {
+      const res = await call('get_audit_log', limit)
+      if (res?.items) this.audit = res.items
+      return res
     },
     async importModZip(zipPath) {
       const res = await call('import_mod_zip', zipPath)

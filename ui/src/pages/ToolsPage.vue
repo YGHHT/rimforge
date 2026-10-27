@@ -66,6 +66,35 @@
           <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">优化为无损 PNG 重压缩；.dds / .jpg 不处理。大模组可能耗时。</p>
         </template>
 
+        <!-- 规则库管理 -->
+        <template v-else-if="activeTool === 'rulesdb'">
+          <div v-if="rulesDbInfo" class="mb-2 grid grid-cols-3 gap-2 text-center">
+            <div class="rounded-md border border-border-base bg-bg-muted p-2">
+              <p class="text-sm font-bold">{{ rulesDbInfo.installed ? rulesDbInfo.entry_count : '未安装' }}</p>
+              <p class="text-[0.6rem] text-text-subtle">规则条目</p>
+            </div>
+            <div class="rounded-md border border-border-base bg-bg-muted p-2">
+              <p class="text-sm font-bold" :class="rulesDbInfo.stale ? 'text-accent-warn' : 'text-accent-success'">
+                {{ rulesDbInfo.stale ? '已过期' : (rulesDbInfo.installed ? '新鲜' : '—') }}
+              </p>
+              <p class="text-[0.6rem] text-text-subtle">状态</p>
+            </div>
+            <div class="rounded-md border border-border-base bg-bg-muted p-2">
+              <p class="text-sm font-bold">{{ rulesDbInfo.updated_at ? new Date(rulesDbInfo.updated_at * 1000).toLocaleString() : '—' }}</p>
+              <p class="text-[0.6rem] text-text-subtle">最近更新</p>
+            </div>
+          </div>
+          <p v-if="rulesDbInfo?.url" class="mb-2 break-all font-mono text-[0.6rem] text-text-subtle">{{ rulesDbInfo.url }}</p>
+          <button
+            type="button"
+            class="rounded-md bg-accent-primary/90 px-3 py-1.5 text-[0.7rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+            @click="updateRulesDb"
+          >{{ rulesDbInfo?.installed ? '更新社区规则库' : '下载社区规则库' }}</button>
+          <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">
+            兼容 RimSort Community-Rules-Database 格式；下载后规则页「社区库」来源即刻可用，并参与排序与 MCP 诊断。
+          </p>
+        </template>
+
         <!-- 模组设置文件 -->
         <template v-else-if="activeTool === 'settings'">
           <p v-if="settingsInfo && !settingsInfo.items.length" class="text-text-subtle">{{ settingsInfo.note || '没有模组设置条目。' }}</p>
@@ -224,11 +253,12 @@ const tools = [
   { id: 'transfer', label: '模组包传输', desc: 'zip 导出 / 导入' },
   { id: 'filesearch', label: '文件内容搜索', desc: '跨模组检索 Def 与报错' },
   { id: 'rules', label: '规则管理', desc: '社区规则 / 用户规则' },
+  { id: 'rulesdb', label: '规则库管理', desc: '社区规则库状态与更新' },
 ]
 
 const activeTool = ref('texture')
 const activeLabel = computed(() => tools.find((tool) => tool.id === activeTool.value)?.label || '')
-const canRefresh = computed(() => ['texture', 'settings', 'residue'].includes(activeTool.value))
+const canRefresh = computed(() => ['texture', 'settings', 'residue', 'rulesdb'].includes(activeTool.value))
 
 const textures = ref([])
 const settingsInfo = ref(null)
@@ -242,6 +272,15 @@ const searchNote = ref('')
 
 const userRules = ref([])
 const ruleForm = ref({ owner: '', type: 'loadAfter', target: '' })
+const rulesDbInfo = ref(null)
+
+async function loadRulesDb() {
+  rulesDbInfo.value = await modStore.rulesDbStatus()
+}
+async function updateRulesDb() {
+  const res = await modStore.rulesDbUpdate()
+  if (res?.ok) await loadRulesDb()
+}
 
 async function loadUserRules() {
   const res = await modStore.loadUserRules()
@@ -282,6 +321,7 @@ async function openTool(id) {
       }
     } else if (id === 'residue') residues.value = (await modStore.residueList())?.items || []
     else if (id === 'rules') await loadUserRules()
+    else if (id === 'rulesdb') await loadRulesDb()
   } catch (error) {
     toast.error(`加载失败：${error?.message || error}`)
   }

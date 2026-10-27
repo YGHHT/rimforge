@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from ...core.diagnosis import diagnose_load_order
 from ...core.errors import ErrorCode, RimForgeError
-from ...core.models import Mod
+from ...core.models import EffectiveRules, Mod, ModRule
 from ...core.rules import merge_rules, rules_from_mod
 from ...core.sorter import build_issues_payload, sort_mods
 from ...core.tokens import normalize_package_id
@@ -55,6 +55,10 @@ class GetErrorSummaryArgs(BaseModel):
     file: str
 
 
+class GetGroupModsArgs(BaseModel):
+    group_name: str
+
+
 class ReadContext:
     """Everything read tools need to answer queries."""
 
@@ -64,18 +68,24 @@ class ReadContext:
         active_ids: list[str],
         log_files: dict[str, str] | None = None,
         snapshots: SnapshotService | None = None,
-        user_rules: dict[str, list] | None = None,
+        user_rules: dict[str, list[ModRule]] | None = None,
+        rules_db: Any | None = None,
+        user_data: Any | None = None,
+        groups: Any | None = None,
     ) -> None:
         self.mods = mods
         self.active_ids = active_ids
         self.log_files = log_files or {}
         self.snapshots = snapshots
         self.user_rules = user_rules or {}
+        self.rules_db = rules_db
+        self.user_data = user_data
+        self.groups = groups
 
-    def merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, list]:
+    def merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, EffectiveRules]:
         """Per-mod rules including persisted user rules."""
         mods = mods if mods is not None else self.mods
-        rules: dict[str, list] = {}
+        rules: dict[str, EffectiveRules] = {}
         for pid, mod in mods.items():
             lists = [rules_from_mod(mod)]
             extra = self.user_rules.get(pid)
@@ -85,7 +95,7 @@ class ReadContext:
         return rules
 
 
-def _effective_rules(context: ReadContext, package_id: str):
+def _effective_rules(context: ReadContext, package_id: str) -> EffectiveRules:
     mod = context.mods.get(normalize_package_id(package_id))
     if mod is None:
         raise RimForgeError(ErrorCode.NOT_FOUND, f"unknown mod: {package_id}")
@@ -142,11 +152,13 @@ def register_read_tools(
         mod = context.mods.get(normalize_package_id(package_id))
         if mod is None:
             raise RimForgeError(ErrorCode.NOT_FOUND, f"unknown mod: {package_id}")
-        return mod.model_dump(mode="json")
+        dumped: dict[str, Any] = mod.model_dump(mode="json")
+        return dumped
 
     def get_mod_rules(package_id: str) -> dict[str, Any]:
         effective = _effective_rules(context, package_id)
-        return effective.model_dump(mode="json")
+        dumped: dict[str, Any] = effective.model_dump(mode="json")
+        return dumped
 
     def get_conflicts() -> dict[str, Any]:
         issues = diagnose_load_order(context.active_ids, context.mods, context.merged_rules())
@@ -187,6 +199,34 @@ def register_read_tools(
             raise RimForgeError(ErrorCode.NOT_FOUND, f"unknown log file: {file}")
         return summarize_errors(parse_log_text(text))
 
+    def get_rules_db_status() -> dict[str, Any]:
+        if context.rules_db is None:
+            return {"installed": False, "entry_count": 0}
+        return dict(context.rules_db.status().to_public())
+
+    def get_mod_user_data(package_id: str) -> dict[str, Any]:
+        pid = normalize_package_id(package_id)
+        payload: dict[str, Any] = {"package_id": pid}
+        if context.user_data is not None:
+            payload.update(context.user_data.get(pid))
+        member_groups = [
+            group.name
+            for group in (context.groups.list() if context.groups is not None else [])
+            if pid in [str(item).lower() for item in getattr(group, "package_ids", [])]
+        ]
+        payload["groups"] = member_groups
+        return payload
+
+    def get_group_mods(group_name: str) -> dict[str, Any]:
+        if context.groups is None:
+            raise RimForgeError(ErrorCode.NOT_FOUND, "groups are not wired into this context")
+        wanted = group_name.strip().lower()
+        for group in context.groups.list():
+            if str(getattr(group, "name", "")).strip().lower() == wanted:
+                members = [str(item).lower() for item in getattr(group, "package_ids", [])]
+                return {"group": group.name, "package_ids": members, "count": len(members)}
+        raise RimForgeError(ErrorCode.NOT_FOUND, f"unknown group: {group_name}")
+
     read_only = frozenset({ToolScope.READ})
     specs = [
         ToolSpec(name="get_active_mod_list", description="Return the ordered active mod list.", handler=get_active_mod_list, scopes=read_only),
@@ -199,6 +239,10 @@ def register_read_tools(
         ToolSpec(name="list_log_files", description="List available game log files.", handler=list_log_files, scopes=read_only),
         ToolSpec(name="read_log_blocks", description="Read folded, attributed error blocks from a log file.", handler=read_log_blocks, input_model=ReadLogBlocksArgs, scopes=read_only),
         ToolSpec(name="get_error_summary", description="Aggregate a log file's errors by level, pattern and suspect mods.", handler=get_error_summary, input_model=GetErrorSummaryArgs, scopes=read_only),
+        ToolSpec(name="get_rules_db_status", description="Return community rules database status (installed, entries, freshness).", handler=get_rules_db_status, scopes=read_only),
+        ToolSpec(name="get_mod_user_data", description="Return per-mod user data: alias, tags, color, note, custom type and groups.", handler=get_mod_user_data, input_model=GetModInfoArgs, scopes=read_only),
+        ToolSpec(name="get_group_mods", description="Return the mod list of one user group.", handler=get_group_mods, input_model=GetGroupModsArgs, scopes=read_only),
     ]
+
     for spec in specs:
         registry.register(spec)

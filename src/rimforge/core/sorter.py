@@ -157,7 +157,8 @@ def _absolute_order(
     bottom: list[str] = []
     remaining: list[str] = []
     for package_id in mods:
-        absolute = rules.get(package_id).absolute if rules.get(package_id) else None
+        entry = rules.get(package_id)
+        absolute = entry.absolute if entry is not None else None
         if absolute == RuleType.TOP.value:
             top.append(package_id)
         elif absolute == RuleType.BOTTOM.value:

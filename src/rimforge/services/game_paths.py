@@ -96,9 +96,9 @@ def _steam_roots() -> list[Path]:
     seen: set[str] = set()
     unique: list[Path] = []
     for root in roots:
-        key = str(root).lower()
-        if key not in seen and root.exists():
-            seen.add(key)
+        dedup_key = str(root).lower()
+        if dedup_key not in seen and root.exists():
+            seen.add(dedup_key)
             unique.append(root)
     return unique
 

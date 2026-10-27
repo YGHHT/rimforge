@@ -29,23 +29,37 @@ from typing import Any
 
 from ..core.diagnosis import diagnose_load_order
 from ..core.errors import RimForgeError
-from ..core.models import Mod, ModRule, ModSource, RuleSource, RuleType
+from ..core.models import EffectiveRules, Mod, ModRule, ModSource, RuleSource, RuleType
 from ..core.plan import PlanStore
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
+from ..core.rules_conflicts import detect_rule_conflicts
 from ..core.sorter import build_issues_payload, sort_mods
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
 from ..services.audit import AuditStore
 from ..services.collections import CollectionMod, CollectionStore
+from ..services.error_history import ErrorHistoryStore
+from ..services.file_search import search_mod_content
 from ..services.game_paths import GamePaths
 from ..services.game_paths import detect as detect_game_paths
 from ..services.groups import GroupStore
 from ..services.load_order import LoadOrderStore, read_mods_config, version_token, write_mods_config
-from ..services.logs import parse_log_text, summarize_errors
+from ..services.load_order_formats import export_load_order as export_order_text
+from ..services.load_order_formats import import_load_order as import_order_text
+from ..services.logs import (
+    DEFAULT_ENRICHERS,
+    AssemblyNameEnricher,
+    build_assembly_index,
+    parse_log_text,
+    summarize_errors,
+)
 from ..services.mods_scan import scan_mods
 from ..services.profiles import InstanceStore
+from ..services.residue import scan_residue
+from ..services.rules_db import RulesDbService
 from ..services.share_code import decode as decode_share_code
 from ..services.share_code import encode as encode_share_code
 from ..services.snapshots import SnapshotService
+from ..services.user_data import UserDataStore
 from ..services.user_rules import UserRulesStore
 from ..tools.read import ReadContext, register_read_tools
 from ..tools.write import WriteContext, register_write_tools
@@ -127,9 +141,13 @@ class Bridge:
         self.groups = GroupStore(self.root / "data" / "groups.json")
         self.collections = CollectionStore(self.root / "data" / "collections.json")
         self.audit = AuditStore(self.root / "data" / "mcp_audit.json")
+        self.rules_db = RulesDbService(self.root / "data")
+        self.user_data = UserDataStore(self.root / "data" / "user_data.json")
+        self.error_history = ErrorHistoryStore(self.root / "data" / "logs" / "error_history.jsonl")
         self.mcp_server: Any = None
         self.mcp_thread: Any = None
         self.mcp_port = 18971
+        self._preview_cache: dict[str, dict[str, Any]] = {}
         self.lock = threading.RLock()
         self.scan_state = "ready"  # pending | scanning | ready
         self._write_generation = 0
@@ -236,7 +254,8 @@ class Bridge:
 
     def get_settings(self) -> dict[str, Any]:
         try:
-            return json.loads(self.settings_path.read_text(encoding="utf-8"))
+            payload: dict[str, Any] = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            return payload
         except (OSError, ValueError):
             return {}
 
@@ -270,10 +289,10 @@ class Bridge:
                 out[owner] = rules
         return out
 
-    def _merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, list[ModRule]]:
+    def _merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, EffectiveRules]:
         mods = mods if mods is not None else self.domain_mods
         user = self._user_rule_lists()
-        rules: dict[str, list[ModRule]] = {}
+        rules: dict[str, EffectiveRules] = {}
         for pid, mod in mods.items():
             lists = [rules_from_mod(mod)]
             if pid in user:
@@ -332,6 +351,9 @@ class Bridge:
             log_files=self.log_files,
             snapshots=self.snapshots,
             user_rules=self._user_rule_lists(),
+            rules_db=self.rules_db,
+            user_data=self.user_data,
+            groups=self.groups,
         )
         register_read_tools(registry, read_context)
         write_context = WriteContext(
@@ -340,6 +362,7 @@ class Bridge:
             snapshots=self.snapshots,
             plan_store=self.plans,
             user_rules=self._user_rule_lists(),
+            rules_store=self.user_rules,
         )
         register_write_tools(registry, write_context)
         return registry
@@ -689,21 +712,38 @@ class Bridge:
     def get_log_files(self) -> list[dict[str, Any]]:
         return [{"name": name, "size_chars": len(text)} for name, text in sorted(self.log_files.items())]
 
+    def _log_enrichers(self) -> list[Any]:
+        enrichers: list[Any] = list(DEFAULT_ENRICHERS)
+        with self.lock:
+            index = build_assembly_index(self.domain_mods)
+        if index:
+            enrichers.insert(0, AssemblyNameEnricher(index))
+        return enrichers
+
     def read_log_blocks(self, file: str, levels: list[str] | None = None, limit: int = 50) -> dict[str, Any]:
         text = self.log_files.get(file)
         if text is None:
             return {"items": []}
-        blocks = parse_log_text(text)
+        blocks = parse_log_text(text, enrichers=self._log_enrichers())
         if levels:
             wanted = {level.upper() for level in levels}
             blocks = [block for block in blocks if block.level.value in wanted]
+        for block in blocks:
+            if block.level.value in ("ERROR", "EXCEPTION"):
+                self.error_history.record(block.related_mods, block.known_pattern)
         return {"items": [block.model_dump(mode="json") for block in blocks[:limit]]}
 
     def get_error_summary(self, file: str) -> dict[str, Any]:
         text = self.log_files.get(file)
         if text is None:
             return {}
-        return summarize_errors(parse_log_text(text))
+        blocks = parse_log_text(text, enrichers=self._log_enrichers())
+        summary = summarize_errors(blocks)
+        summary["error_history"] = self.error_history.aggregate()
+        return summary
+
+    def get_error_history(self) -> dict[str, Any]:
+        return self.error_history.aggregate()
 
     # ---- data page ----
 
@@ -955,7 +995,7 @@ class Bridge:
     def get_mod_preview(self, package_id: str) -> dict[str, Any]:
         """Return the mod's About/Preview image as a data URL (cached)."""
         with self.lock:
-            cached = getattr(self, "_preview_cache", {}).get(package_id)
+            cached: dict[str, Any] | None = self._preview_cache.get(package_id)
             if cached is not None:
                 return cached
         base = self._mod_dir(package_id)
@@ -1247,5 +1287,251 @@ def _to_domain_mod(raw: dict[str, Any]) -> Mod:
         incompatible_with=list(raw.get("incompatible_with", [])),
     )
 
+
+    # ---- workspace summary (工作台) ----
+
+    def get_workspace_summary(self) -> dict[str, Any]:
+        with self.lock:
+            mods = dict(self.mods)
+            active = list(self.active_ids)
+        by_source: dict[str, int] = {}
+        for raw in mods.values():
+            source = str(raw.get("source") or "local")
+            by_source[source] = by_source.get(source, 0) + 1
+        snapshots = self.snapshots.list(limit=10) if self.snapshots else []
+        return {
+            "total_mods": len(mods),
+            "active_count": len(active),
+            "by_source": by_source,
+            "broken_count": len(self.broken_mods),
+            "recent_snapshots": [vars(item) for item in snapshots],
+            "error_history": self.error_history.aggregate(),
+            "mode": self.mode,
+        }
+
+    # ---- app log (应用日志) ----
+
+    def get_app_log(self, tail: int = 200) -> dict[str, Any]:
+        log_path = self.root / "data" / "logs" / "rimforge.log"
+        if not log_path.exists():
+            return {"lines": [], "path": str(log_path)}
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            return {"lines": [], "path": str(log_path)}
+        return {"lines": lines[-tail:], "path": str(log_path)}
+
+    # ---- audit + key management (AI 控制台) ----
+
+    def get_audit_log(self, limit: int = 50) -> dict[str, Any]:
+        return {"items": self.audit.last(limit=limit)}
+
+    def list_mcp_keys(self) -> dict[str, Any]:
+        return {"items": [key.to_public() for key in self.keystore.list()]}
+
+    def create_mcp_key(self, name: str, allow_write: bool = False) -> dict[str, Any]:
+        scopes = SCOPES_READ_WRITE if allow_write else SCOPES_READ
+        try:
+            key, plaintext = self.keystore.create(name, scopes)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "key": key.to_public(), "plaintext": plaintext}
+
+    def revoke_mcp_key(self, key_id: str) -> dict[str, Any]:
+        return {"ok": self.keystore.revoke(key_id)}
+
+    # ---- community rules db (规则库) ----
+
+    def rules_db_status(self) -> dict[str, Any]:
+        return dict(self.rules_db.status().to_public())
+
+    def rules_db_update(self) -> dict[str, Any]:
+        try:
+            return {"ok": True, **self.rules_db.update()}
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+
+    def get_community_rules_db(self) -> dict[str, Any]:
+        """Community DB rules for the rules page (source-tagged)."""
+        items: list[dict[str, Any]] = []
+        for owner, rules in self.rules_db.load().items():
+            for rule in rules:
+                items.append(
+                    {
+                        "owner": owner,
+                        "type": rule.rule_type.value,
+                        "target": rule.target_id,
+                        "comment": rule.comment,
+                        "source": "community",
+                    }
+                )
+        return {"items": items, "count": len(items)}
+
+    # ---- rule conflicts ----
+
+    def get_rule_conflicts(self) -> dict[str, Any]:
+        with self.lock:
+            domain = dict(self.domain_mods)
+        rules_by_package: dict[str, list[ModRule]] = {}
+        for pid, mod in domain.items():
+            merged = merge_rules(pid, [rules_from_mod(mod)])
+            rules_by_package[pid] = merged.rules
+        issues = detect_rule_conflicts(rules_by_package)
+        return {"items": [issue.model_dump(mode="json") for issue in issues]}
+
+    # ---- user data (别名/标签/颜色/备注) ----
+
+    def get_user_data(self, package_id: str) -> dict[str, Any]:
+        payload = {"package_id": package_id}
+        payload.update(self.user_data.get(package_id))
+        return payload
+
+    def get_user_data_all(self) -> dict[str, Any]:
+        return {"items": self.user_data.all()}
+
+    def set_user_data(self, package_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        try:
+            record = self.user_data.update(package_id, fields)
+        except ValueError as exc:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(exc)}}
+        return {"ok": True, "record": record}
+
+    # ---- content search (文件搜索页；旧接口保留兼容) ----
+
+    def search_content_v2(
+        self,
+        query: str,
+        scope: list[str] | None = None,
+        extensions: list[str] | None = None,
+        regex: bool = False,
+        case_sensitive: bool = False,
+    ) -> dict[str, Any]:
+        with self.lock:
+            mods = {pid: Path(str(raw.get("path"))) for pid, raw in self.mods.items() if raw.get("path")}
+        try:
+            outcome = search_mod_content(
+                mods, query, scope_ids=scope, extensions=extensions, regex=regex, case_sensitive=case_sensitive
+            )
+        except ValueError as exc:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(exc)}}
+        return {"ok": True, **outcome.to_public()}
+
+    # ---- residue (残留清理) ----
+
+    def scan_residue_now(self) -> dict[str, Any]:
+        mods_dir = self.paths.mods_dir if self.paths else None
+        workshop = self.paths.workshop_dir if self.paths else None
+        report = scan_residue(mods_dir, workshop)
+        return {"ok": True, **report.to_public()}
+
+    def delete_residue(self, paths: list[str], confirm: bool = False) -> dict[str, Any]:
+        if not confirm:
+            return {"ok": False, "error": {"code": "TOOL_NEEDS_CONFIRMATION", "message": "需要 confirm=true"}}
+        if not paths:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "paths 为空"}}
+        roots = [self.paths.mods_dir, self.paths.workshop_dir] if self.paths else []
+        removed: list[str] = []
+        errors: list[str] = []
+        for raw in paths:
+            target = Path(raw).resolve()
+            if not roots or not any(
+                target.is_relative_to(root.resolve()) for root in roots if root and root.exists()
+            ):
+                errors.append(f"越界路径已拒绝: {raw}")
+                continue
+            try:
+                if target.is_dir():
+                    shutil.rmtree(target)
+                    removed.append(str(target))
+                elif target.is_file():
+                    target.unlink()
+                    removed.append(str(target))
+            except OSError as exc:
+                errors.append(f"{raw}: {exc}")
+        return {"ok": not errors, "removed": removed, "errors": errors}
+
+    # ---- version check (更新页，本地部分) ----
+
+    def version_check(self) -> dict[str, Any]:
+        with self.lock:
+            mods = dict(self.mods)
+        items: list[dict[str, Any]] = []
+        for pid, raw in sorted(mods.items()):
+            folder = Path(str(raw.get("path") or "")).name
+            reported = str(raw.get("version") or "")
+            folder_version = ""
+            match = re.search(r"([0-9]+\.[0-9]+(?:\.[0-9]+)?)", folder)
+            if match:
+                folder_version = match.group(1)
+            status = "unknown"
+            if reported and folder_version:
+                status = "match" if reported == folder_version else "mismatch"
+            elif reported:
+                status = "reported_only"
+            items.append(
+                {
+                    "package_id": pid,
+                    "name": raw.get("name", pid),
+                    "version": reported,
+                    "folder_version": folder_version,
+                    "status": status,
+                }
+            )
+        mismatched = [item for item in items if item["status"] == "mismatch"]
+        return {"ok": True, "items": items, "mismatch_count": len(mismatched)}
+
+    # ---- thumbnails (批量) ----
+
+    def get_mod_thumbnails(self) -> dict[str, Any]:
+        from ..services.thumbnails import ThumbnailService
+
+        if not hasattr(self, "_thumb_service"):
+            self._thumb_service = ThumbnailService()
+        with self.lock:
+            mods = dict(self.mods)
+        items: dict[str, str] = {}
+        for pid, raw in mods.items():
+            preview = str(raw.get("preview_path") or "")
+            if preview:
+                items[pid] = self._thumb_service.data_url(pid, preview)
+        return {"items": items}
+
+    def export_order(self, fmt: str = "text") -> dict[str, Any]:
+        """Serialize the current order. text/json/csv 之外新增六格式。"""
+        ids = list(self.active_ids)
+        new_formats = ("modlist_xml", "rimpy_xml", "rimsort_json", "workshop_ids", "share_code")
+        if fmt in new_formats:
+            text = export_order_text(fmt, ids)
+            return {"text": text, "count": len(ids), "format": fmt}
+        if fmt == "json":
+            text = json.dumps({"activeMods": ids}, ensure_ascii=False, indent=2)
+        elif fmt == "csv":
+            text = "\n".join(f"{index + 1},{pid}" for index, pid in enumerate(ids))
+        else:
+            text = "\n".join(ids)
+        return {"text": text, "count": len(ids), "format": fmt}
+
+    def import_order_v2(self, fmt: str, text: str, apply: bool = False) -> dict[str, Any]:
+        """Import from any of the six interchange formats (dry-run by default)."""
+        try:
+            ids = import_order_text(fmt, text)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        resolved: list[str] = []
+        unknown: list[str] = []
+        for entry in ids:
+            pid = self._resolve_entry(entry)
+            if pid and pid not in resolved:
+                resolved.append(pid)
+            elif not pid and entry not in unknown:
+                unknown.append(entry)
+        payload: dict[str, Any] = {"ok": True, "resolved": resolved, "unknown": unknown}
+        if apply:
+            self._set_active(resolved)
+            payload["applied"] = len(resolved)
+        return payload
 
 __all__ = ["Bridge", "ReadContext", "WriteContext", "register_read_tools", "register_write_tools"]

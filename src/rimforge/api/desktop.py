@@ -8,7 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from ..core.errors import RimForgeError
+from ..core.errors import ErrorCode, RimForgeError
 from .bridge import Bridge
 
 
@@ -32,15 +32,18 @@ def _find_ui_dir() -> Path | None:
 def run_desktop(debug: bool = False) -> int:
     """Open the desktop window. Blocks until the window closes."""
     try:
-        import webview  # type: ignore[import-untyped]
+        import webview
     except ImportError as exc:
         raise RimForgeError(
-            "INTERNAL",
+            ErrorCode.INTERNAL,
             "pywebview is not installed; run: uv sync --all-extras",
         ) from exc
 
     ui_dir = _find_ui_dir()
     bridge = Bridge()
+    from ..core.log_setup import setup_logging
+
+    setup_logging(bridge.root, debug=debug)
     kwargs: dict[str, Any] = {"js_api": bridge}
     if ui_dir is not None:
         kwargs["url"] = str(ui_dir / "index.html")
@@ -64,8 +67,9 @@ def run_desktop(debug: bool = False) -> int:
         import time
 
         time.sleep(1.0)
-        with suppress(Exception):  # pragma: no cover - window may already be closed
-            window.evaluate_js("window.dispatchEvent(new CustomEvent('rimforge-ready'))")
+        if window is not None:
+            with suppress(Exception):  # pragma: no cover - window may already be closed
+                window.evaluate_js("window.dispatchEvent(new CustomEvent('rimforge-ready'))")
 
     if debug:
         threading.Thread(target=_notify_ready, daemon=True).start()

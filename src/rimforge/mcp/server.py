@@ -22,7 +22,12 @@ INSTRUCTIONS = (
     "mod metadata, effective rules, game-log errors and load-order diagnostics. "
     "Read-only access is the default. Write tools require an explicit "
     "confirm=true argument and a client key with the 'write' scope. "
-    "Every write is preceded by a snapshot and can be rolled back."
+    "Every write is preceded by a snapshot and can be rolled back.\n\n"
+    "Recommended sorting loop: get_error_summary (attributed to mods) → "
+    "get_mod_rules for suspects → add_user_rules with pairwise soft "
+    "constraints (loadBefore/loadAfter/incompatibleWith) → sort_load_order "
+    "dry-run to preview → apply. User rules merge below native rules; unknown "
+    "package ids are reported in warnings and never block."
 )
 
 # Per-request scopes / key name for transports that authenticate per call (HTTP).
@@ -52,11 +57,11 @@ def _tool_payload(spec_name: str, description: str, schema: dict[str, Any]) -> A
     from mcp.types import Tool, ToolAnnotations
 
     annotations = ToolAnnotations(
-        readOnlyHint=spec_name.startswith("get_") or spec_name.startswith("list_"),
-        destructiveHint=spec_name.startswith("apply_") or spec_name.startswith("rollback"),
-        idempotentHint=not spec_name.startswith("apply_"),
+        read_only_hint=spec_name.startswith("get_") or spec_name.startswith("list_"),
+        destructive_hint=spec_name.startswith("apply_") or spec_name.startswith("rollback"),
+        idempotent_hint=not spec_name.startswith("apply_"),
     )
-    return Tool(name=spec_name, description=description, inputSchema=schema, annotations=annotations)
+    return Tool(name=spec_name, description=description, input_schema=schema, annotations=annotations)
 
 
 def build_server(
@@ -163,7 +168,7 @@ def build_http_app(
     def _bearer(scope: dict[str, Any]) -> str:
         for name, value in scope.get("headers", []):
             if name == b"authorization":
-                text = value.decode("latin-1").strip()
+                text = str(value.decode("latin-1")).strip()
                 if text.lower().startswith("bearer "):
                     return text[7:].strip()
         return ""

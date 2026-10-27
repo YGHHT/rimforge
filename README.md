@@ -33,4 +33,6 @@ uv run rimforge inventory
 
 ## 功能清单
 
-三项目功能并集与处置见 `docs/features/INDEX.md`（由 `rimforge inventory` 生成）。
+16 页面 + MCP 工具层：工作台 / 排序（三栏）/ 模组 / 规则（社区库+冲突）/ 诊断（游戏日志+应用日志+归因）/
+AI 控制台（MCP 配对+审计+软约束审核）/ 更新 / 补全 / 残留清理 / 贴图优化 / 传输（六格式）/ 文件搜索 /
+数据 / 工具 / 设置 / 引导。三项目功能并集与复刻路线见 `docs/roadmap.md`；第三方声明见 `THIRD_PARTY_NOTICES.md`。

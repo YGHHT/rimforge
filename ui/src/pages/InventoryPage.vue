@@ -303,6 +303,22 @@
                 </div>
               </div>
 
+              <!-- 用户数据：别名/标签/颜色/备注 -->
+              <div class="mt-3 rounded-md border border-border-base bg-bg-muted p-2">
+                <p class="mb-1.5 text-[0.65rem] font-bold text-text-subtle">用户数据（别名 / 标签 / 颜色 / 备注）</p>
+                <div class="grid grid-cols-2 gap-1">
+                  <input v-model="udForm.alias" placeholder="别名" class="rounded border border-border-base bg-bg-inset px-1.5 py-1 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60" />
+                  <input v-model="udForm.color" placeholder="颜色（如 #4ade80）" class="rounded border border-border-base bg-bg-inset px-1.5 py-1 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60" />
+                  <input v-model="tagsText" placeholder="标签（逗号分隔）" class="col-span-2 rounded border border-border-base bg-bg-inset px-1.5 py-1 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60" />
+                  <textarea v-model="udForm.note" rows="2" placeholder="备注" class="col-span-2 rounded border border-border-base bg-bg-inset px-1.5 py-1 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"></textarea>
+                </div>
+                <button
+                  type="button"
+                  class="mt-1 w-full rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+                  @click="saveUserData"
+                >保存用户数据</button>
+              </div>
+
               <div class="mt-3 flex flex-wrap gap-1">
                 <button
                   type="button"
@@ -356,7 +372,18 @@ const filterChips = [
   { value: 'local', label: '本地', active: 'bg-accent-primary/15 text-accent-primary' },
   { value: 'error', label: '有错误', active: 'bg-accent-danger/15 text-accent-danger' },
   { value: 'warning', label: '有警告', active: 'bg-accent-warn/15 text-accent-warn' },
+  { value: 'duplicate', label: '重复', active: 'bg-amber-500/15 text-amber-400' },
+  { value: 'inactive', label: '未启用', active: 'bg-bg-active text-text-main' },
 ]
+
+const duplicateIds = computed(() => {
+  const seen = new Map()
+  for (const mod of [...modStore.activeMods, ...modStore.inactiveMods]) {
+    const key = mod.packageId.toLowerCase()
+    seen.set(key, (seen.get(key) || 0) + 1)
+  }
+  return new Set([...seen.entries()].filter(([, count]) => count > 1).map(([pid]) => pid))
+})
 
 const allMods = computed(() => {
   const map = new Map()
@@ -373,6 +400,10 @@ const filtered = computed(() => {
     list = list.filter((mod) => mod.errorCount)
   } else if (filter.value === 'warning') {
     list = list.filter((mod) => mod.warningCount)
+  } else if (filter.value === 'duplicate') {
+    list = list.filter((mod) => duplicateIds.value.has(mod.packageId.toLowerCase()))
+  } else if (filter.value === 'inactive') {
+    list = list.filter((mod) => !isActive(mod.packageId))
   }
   if (!normalized) return list
   return list.filter(
@@ -412,9 +443,19 @@ const selectedIssues = computed(() =>
 const previewUrl = ref('')
 const previewNote = ref('')
 const previewLoading = ref(false)
+const udForm = ref({ alias: '', color: '', note: '' })
+const tagsText = ref('')
 watch(selectedMod, async (mod) => {
   previewUrl.value = ''
   previewNote.value = ''
+  if (mod) {
+    const ud = (await modStore.getUserData(mod.packageId)) || {}
+    udForm.value = { alias: ud.alias || '', color: ud.color || '', note: ud.note || '' }
+    tagsText.value = (ud.tags || []).join(', ')
+  } else {
+    udForm.value = { alias: '', color: '', note: '' }
+    tagsText.value = ''
+  }
   if (!mod) return
   previewLoading.value = true
   const res = await modStore.getModPreview(mod.packageId)
@@ -423,8 +464,20 @@ watch(selectedMod, async (mod) => {
   else previewNote.value = res?.note || '无预览图'
 })
 
+async function saveUserData() {
+  if (!selectedMod.value) return
+  const fields = {
+    alias: udForm.value.alias,
+    color: udForm.value.color,
+    note: udForm.value.note,
+    tags: tagsText.value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
+  }
+  await modStore.setUserData(selectedMod.value.packageId, fields)
+}
+
 onMounted(async () => {
   await modStore.loadWorkspace()
+  void modStore.loadThumbnails()
   const workshop = await modStore.loadWorkshopItems()
   workshopAcf.value = !!workshop?.has_acf
   await modStore.loadCollections()

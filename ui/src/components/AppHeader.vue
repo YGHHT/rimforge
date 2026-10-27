@@ -59,6 +59,28 @@
       <kbd class="rounded border border-border-base bg-bg-inset px-1 py-0.5 font-mono text-[0.55rem] text-text-subtle">Ctrl K</kbd>
     </button>
     <div class="h-6 w-px bg-border-base"></div>
+
+    <!-- MCP 徽标：点击跳 AI 控制台 -->
+    <button
+      type="button"
+      class="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold"
+      :class="mcpRunning ? 'text-accent-success' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+      :title="mcpRunning ? `MCP 服务运行中 :${mcpPort}（点击管理）` : 'MCP 未启动（点击去 AI 控制台）'"
+      @click="ui.navigate('ai')"
+    >
+      <span class="inline-block size-1.5 rounded-full" :class="mcpRunning ? 'bg-accent-success animate-pulse' : 'bg-text-disabled'"></span>
+      MCP
+    </button>
+
+    <button
+      type="button"
+      class="rounded-md bg-accent-primary/90 px-2.5 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
+      :title="t('nav.launch')"
+      @click="launch"
+    >
+      {{ t('nav.launch') }}
+    </button>
+
     <button
       type="button"
       class="rounded-md px-2 py-1 text-xs font-semibold"
@@ -81,9 +103,14 @@ const ui = useUiStore()
 const modStore = useModStore()
 const t = inject('t', (k) => k)
 
-onMounted(() => modStore.loadInstances())
+onMounted(() => {
+  modStore.loadInstances()
+  modStore.mcpRefreshStatus()
+})
 
 const version = computed(() => modStore.meta?.version || '0.1.0')
+const mcpRunning = computed(() => modStore.mcp?.running || ui.mcpStatus?.running || false)
+const mcpPort = computed(() => modStore.mcp?.port || 18971)
 const envName = computed(
   () => modStore.instances.find((item) => item.id === modStore.activeInstanceId)?.name || t('header.envDefault')
 )
@@ -93,5 +120,9 @@ const shortcutOf = Object.fromEntries(PAGES.map((page, index) => [page.id, `Ctrl
 function openEnv() {
   ui.settingsTab = 'instances'
   ui.navigate('settings')
+}
+
+function launch() {
+  void modStore.launchGame()
 }
 </script>

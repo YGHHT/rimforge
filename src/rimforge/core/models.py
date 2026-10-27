@@ -28,6 +28,7 @@ class Mod(BaseModel):
     version: str = ""
     source: ModSource = ModSource.LOCAL
     path: Path | None = None
+    preview_path: str = ""
     dependencies: list[str] = Field(default_factory=list)
     load_after: list[str] = Field(default_factory=list)
     load_before: list[str] = Field(default_factory=list)

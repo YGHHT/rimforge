@@ -6,8 +6,34 @@
       </TabButton>
     </div>
 
+    <!-- 本地版本检测 -->
+    <div v-if="active === 'local'" class="flex-1 overflow-y-auto p-4">
+      <div class="mx-auto w-full max-w-3xl">
+        <div class="mb-2 flex items-center gap-2">
+          <span class="text-xs font-bold">本地版本一致性</span>
+          <span class="text-[0.65rem] text-text-subtle">About.xml 版本 vs 模组目录名</span>
+          <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="check">立即检查</button>
+        </div>
+        <div v-if="report" class="mb-2 text-[0.65rem] text-text-subtle">共 {{ report.items.length }} 项，不一致 {{ report.mismatch_count }} 项</div>
+        <div class="divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
+          <div v-for="item in report?.items || []" :key="item.package_id" class="flex items-center gap-2 px-3 py-2 text-[0.7rem]">
+            <span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
+            <span class="font-mono text-text-subtle">About: {{ item.version || '—' }}</span>
+            <span class="font-mono text-text-subtle">目录: {{ item.folder_version || '—' }}</span>
+            <span
+              class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+              :class="item.status === 'mismatch' ? 'bg-amber-500/20 text-amber-400' : item.status === 'match' ? 'bg-green-500/20 text-green-400' : 'bg-bg-active text-text-subtle'"
+            >
+              {{ item.status === 'mismatch' ? '不一致' : item.status === 'match' ? '一致' : '无法比对' }}
+            </span>
+          </div>
+        </div>
+        <p v-if="!report" class="mt-4 text-center text-[0.7rem] text-text-subtle">点击「立即检查」比对本地版本信息</p>
+      </div>
+    </div>
+
     <!-- 应用更新 -->
-    <div v-if="active === 'app'" class="flex-1 overflow-y-auto p-4">
+    <div v-else-if="active === 'app'" class="flex-1 overflow-y-auto p-4">
       <div class="mx-auto w-full max-w-2xl rounded-md border border-border-base bg-bg-muted p-3">
         <div class="flex items-center gap-2">
           <h4 class="text-sm font-bold text-text-main">RimForge</h4>
@@ -61,12 +87,19 @@ import EmptyPanel from '../components/EmptyPanel.vue'
 const modStore = useModStore()
 
 const tabs = [
+  { id: 'local', label: '本地版本' },
   { id: 'app', label: '应用更新' },
   { id: 'workshop', label: '工坊更新' },
   { id: 'external', label: '外部数据' },
   { id: 'db', label: '工坊数据库' },
 ]
-const active = ref('app')
+const active = ref('local')
+const report = ref(null)
+
+async function check() {
+  const res = await modStore.versionCheck()
+  if (res?.items) report.value = res
+}
 
 const externalData = [
   { name: '社区规则库', desc: '社区维护的 loadAfter / loadBefore 规则集' },

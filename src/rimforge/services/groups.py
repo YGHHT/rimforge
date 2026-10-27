@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -22,7 +23,7 @@ class ModGroup:
     ids: list[str] = field(default_factory=list)
     created_at: str = ""
 
-    def to_public(self) -> dict:
+    def to_public(self) -> dict[str, object]:
         return {
             "id": self.id,
             "name": self.name,
@@ -38,7 +39,7 @@ class GroupStore:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def _load(self) -> list[ModGroup]:
+    def _load(self) -> builtins.list[ModGroup]:
         if not self.path.exists():
             return []
         try:
@@ -53,17 +54,17 @@ class GroupStore:
                 continue
         return groups
 
-    def _save(self, groups: list[ModGroup]) -> None:
+    def _save(self, groups: builtins.list[ModGroup]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"groups": [asdict(group) for group in groups]}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
-    def list(self) -> list[ModGroup]:
+    def list(self) -> builtins.list[ModGroup]:
         return self._load()
 
-    def create(self, name: str, ids: list[str]) -> ModGroup:
+    def create(self, name: str, ids: builtins.list[str]) -> ModGroup:
         clean = name.strip()
         if not clean:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "group name is required")
@@ -86,7 +87,7 @@ class GroupStore:
         self._save(kept)
         return True
 
-    def update_ids(self, group_id: str, ids: list[str]) -> bool:
+    def update_ids(self, group_id: str, ids: builtins.list[str]) -> bool:
         groups = self._load()
         for group in groups:
             if group.id == group_id:
