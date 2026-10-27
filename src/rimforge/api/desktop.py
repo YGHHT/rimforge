@@ -44,9 +44,16 @@ def run_desktop(debug: bool = False) -> int:
     from ..core.log_setup import setup_logging
 
     setup_logging(bridge.root, debug=debug)
+    # WebView2 会因注册表缺失 .js/.css 的 MIME 类型（按 text/plain 返回）拒绝执行脚本；
+    # file:// 入口路径含中文/空格/#/% 时解析也不稳定，统一用 as_uri() 规范编码。
+    import mimetypes
+
+    mimetypes.add_type("application/javascript", ".js")
+    mimetypes.add_type("text/css", ".css")
+    mimetypes.add_type("image/svg+xml", ".svg")
     kwargs: dict[str, Any] = {"js_api": bridge}
     if ui_dir is not None:
-        kwargs["url"] = str(ui_dir / "index.html")
+        kwargs["url"] = (ui_dir / "index.html").absolute().as_uri()
     else:
         kwargs["html"] = (
             "<body style='font-family:sans-serif;background:#14161a;color:#f0e9dd;"
