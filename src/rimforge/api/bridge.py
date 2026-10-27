@@ -1225,7 +1225,12 @@ class Bridge:
     # ---- MCP service & keys ----
 
     def mcp_status(self) -> dict[str, Any]:
-        running = bool(self.mcp_server is not None and getattr(self.mcp_server, "started", False))
+        running = bool(
+            self.mcp_server is not None
+            and self.mcp_thread is not None
+            and self.mcp_thread.is_alive()
+            and not getattr(self.mcp_server, "should_exit", False)
+        )
         return {
             "enabled": self.mcp_server is not None,
             "running": running,
@@ -1250,6 +1255,15 @@ class Bridge:
         thread.start()
         self.mcp_server = server
         self.mcp_thread = thread
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if getattr(server, "started", False):
+                break
+            if not thread.is_alive():
+                self.mcp_server = None
+                self.mcp_thread = None
+                return {"ok": False, "error": {"code": "IO_ERROR", "message": "MCP 服务线程启动即退出（端口被占用？）"}}
+            time.sleep(0.05)
         return {"ok": True, "port": self.mcp_port}
 
     def mcp_stop_service(self) -> dict[str, Any]:

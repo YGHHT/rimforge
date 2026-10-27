@@ -297,7 +297,12 @@ export const useModStore = defineStore('mods', {
       const res = await call('mcp_start_service', port)
       if (res?.ok) toast.success(`MCP 服务已启动：http://127.0.0.1:${res.port}/mcp`)
       else if (res?.error) toast.error(`启动失败：${res.error.message}`)
-      await this.mcpRefreshStatus()
+      // 后端已等待 uvicorn 就绪；再轮询确认，避免按钮状态竞态
+      for (let i = 0; i < 5; i++) {
+        await this.mcpRefreshStatus()
+        if (this.mcp?.running) break
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
       return res
     },
     async mcpStop() {
