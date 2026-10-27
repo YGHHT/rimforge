@@ -109,7 +109,7 @@ onMounted(() => {
 })
 
 const version = computed(() => modStore.meta?.version || '0.1.0')
-const mcpRunning = computed(() => modStore.mcp?.running || ui.mcpStatus?.running || false)
+const mcpRunning = computed(() => !!modStore.mcp?.running)
 const mcpPort = computed(() => modStore.mcp?.port || 18971)
 const envName = computed(
   () => modStore.instances.find((item) => item.id === modStore.activeInstanceId)?.name || t('header.envDefault')

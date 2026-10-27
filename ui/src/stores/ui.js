@@ -57,7 +57,6 @@ export const useUiStore = defineStore('ui', {
     sidebarTab: 'temp',
     settingsTab: 'general',
     selectedModId: null,
-    mcpStatus: { enabled: false, port: 18971, running: false },
     fontPx: loadFontPx(),
     locale: loadLocale(),
     paletteOpen: false,
