@@ -62,7 +62,7 @@ def _rule_weight(rule: ModRule) -> int:
 
 
 class _WeightedEdge:
-    __slots__ = ("weight", "rule")
+    __slots__ = ("rule", "weight")
 
     def __init__(self, weight: int, rule: ModRule) -> None:
         self.weight = weight

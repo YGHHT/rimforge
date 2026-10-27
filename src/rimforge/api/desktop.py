@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -63,12 +64,8 @@ def run_desktop(debug: bool = False) -> int:
         import time
 
         time.sleep(1.0)
-        try:
-            window.evaluate_js(
-                "window.dispatchEvent(new CustomEvent('rimforge-ready'))"
-            )
-        except Exception:  # pragma: no cover - window may already be closed
-            pass
+        with suppress(Exception):  # pragma: no cover - window may already be closed
+            window.evaluate_js("window.dispatchEvent(new CustomEvent('rimforge-ready'))")
 
     if debug:
         threading.Thread(target=_notify_ready, daemon=True).start()

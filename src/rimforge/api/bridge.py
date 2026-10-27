@@ -13,6 +13,7 @@ the UI always see one source of truth.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -27,14 +28,16 @@ from pathlib import Path
 from typing import Any
 
 from ..core.diagnosis import diagnose_load_order
+from ..core.errors import RimForgeError
 from ..core.models import Mod, ModRule, ModSource, RuleSource, RuleType
 from ..core.plan import PlanStore
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.sorter import build_issues_payload, sort_mods
-from ..mcp.auth import KeyStore, SCOPES_READ, SCOPES_READ_WRITE
+from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
 from ..services.audit import AuditStore
 from ..services.collections import CollectionMod, CollectionStore
-from ..services.game_paths import GamePaths, detect as detect_game_paths
+from ..services.game_paths import GamePaths
+from ..services.game_paths import detect as detect_game_paths
 from ..services.groups import GroupStore
 from ..services.load_order import LoadOrderStore, read_mods_config, version_token, write_mods_config
 from ..services.logs import parse_log_text, summarize_errors
@@ -220,10 +223,8 @@ class Bridge:
             removed = [pid for pid in stored if pid in self.active_ids]
             if removed:
                 self.active_ids[:] = [pid for pid in self.active_ids if pid not in removed]
-                try:
+                with contextlib.suppress(Exception):
                     self.snapshots.create(self.mods_config, reason="clear_temp", source="startup")
-                except Exception:
-                    pass
                 try:
                     write_mods_config(self.mods_config, self.active_ids)
                 except OSError:
@@ -257,7 +258,6 @@ class Bridge:
     # ---- user rules ----
 
     def _user_rule_lists(self) -> dict[str, list[ModRule]]:
-        from ..core.models import RuleType
 
         out: dict[str, list[ModRule]] = {}
         for owner, bucket in self.user_rules.all().items():
@@ -653,7 +653,7 @@ class Bridge:
         path = self.root / "data" / "exports"
         path.mkdir(parents=True, exist_ok=True)
         try:
-            os.startfile(str(path))  # noqa: S606 - local desktop app
+            os.startfile(str(path))
         except OSError as exc:
             return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
         return {"ok": True, "path": str(path)}
@@ -765,15 +765,6 @@ class Bridge:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"没有可识别的模组（{len(unknown)} 项未知）"}}
         self._set_active(resolved)
         return {"ok": True, "applied": len(resolved), "unknown": unknown}
-
-    # ---- rules page ----
-
-    def get_community_rules(self) -> dict[str, Any]:
-        return {"items": []}
-
-    def import_community_rules(self, payload: dict[str, Any]) -> dict[str, Any]:
-        parsed = parse_community_rules(payload)
-        return {"ok": True, "packages": len(parsed)}
 
     # ---- rules page ----
 
@@ -909,10 +900,8 @@ class Bridge:
     # ---- MCP audit ----
 
     def audit_hook(self, tool: str, key: str, started: float, ok: bool, error: str = "") -> None:
-        try:
+        with contextlib.suppress(OSError):
             self.audit.record(tool, key, started, ok, error)
-        except OSError:
-            pass
 
     def mcp_get_audit(self, limit: int = 20) -> dict[str, Any]:
         return {"items": self.audit.last(limit)}
@@ -1259,4 +1248,4 @@ def _to_domain_mod(raw: dict[str, Any]) -> Mod:
     )
 
 
-__all__ = ["Bridge", "register_read_tools", "register_write_tools", "ReadContext", "WriteContext"]
+__all__ = ["Bridge", "ReadContext", "WriteContext", "register_read_tools", "register_write_tools"]

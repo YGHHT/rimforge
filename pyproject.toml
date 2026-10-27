@@ -24,9 +24,6 @@ desktop = [
 db = [
     "peewee>=3.17",
 ]
-ai = [
-    "litellm>=1.50",
-]
 build = [
     "nuitka>=2.4",
 ]
@@ -55,7 +52,7 @@ src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
-ignore = ["E501"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.format]
 quote-style = "double"

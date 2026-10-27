@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ...core.errors import ErrorCode, RimForgeError
-from ..load_order import new_snapshot_id, parse_rml, read_mods_config, serialize_rml
+from ..load_order import new_snapshot_id, read_mods_config, serialize_rml
 
 TODAY = "today"
 EARLIER = "earlier"
@@ -133,7 +133,6 @@ class SnapshotService:
     def rotate(self, keep_days: int = 30) -> int:
         """Move today's snapshots to earlier/; drop expired ones. Returns removed count."""
         removed = 0
-        today_dir = self.root / TODAY
         earlier_dir = self.root / EARLIER
         earlier_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:

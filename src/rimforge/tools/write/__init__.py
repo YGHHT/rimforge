@@ -10,7 +10,7 @@ from ...core.errors import ErrorCode, RimForgeError
 from ...core.models import Mod
 from ...core.plan import PlanPayload, PlanStore
 from ...core.rules import merge_rules, rules_from_mod
-from ...core.sorter import build_issues_payload, diagnose_sort_result, sort_mods
+from ...core.sorter import build_issues_payload, sort_mods
 from ...core.tokens import normalize_package_id
 from ...services.load_order import LoadOrderStore
 from ...services.snapshots import SnapshotService

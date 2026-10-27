@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,28 +50,21 @@ class GamePaths:
 
 def _default_config_path() -> Path:
     """Default to install data/ when user leaves ModsConfig.xml empty."""
-    # 优先使用安装目录下的 data/ModsConfig.xml（便携/免安装语义）
-    try:
-        import sys
-
-        if getattr(sys, "frozen", False):
-            base = Path(sys.executable).resolve().parent
-        else:
-            base = Path.cwd()
-        data_path = base / "data" / "ModsConfig.xml"
-        # 始终返回 data/ 路径，由调用方负责创建
-        return data_path
-    except Exception:
-        profile = Path(os.environ.get("USERPROFILE", str(Path.home())))
-        return (
-            profile
-            / "AppData"
-            / "LocalLow"
-            / "Ludeon Studios"
-            / "RimWorld by Ludeon Studios"
-            / "Config"
-            / "ModsConfig.xml"
-        )
+    # 便携模式：仅打包 exe 使用安装目录旁的 data/ModsConfig.xml（免安装语义）；
+    # 开发/测试环境回落到标准 LocalLow 路径，避免命中仓库自带的演示数据。
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+        return base / "data" / "ModsConfig.xml"
+    profile = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    return (
+        profile
+        / "AppData"
+        / "LocalLow"
+        / "Ludeon Studios"
+        / "RimWorld by Ludeon Studios"
+        / "Config"
+        / "ModsConfig.xml"
+    )
 
 
 def _steam_roots() -> list[Path]:

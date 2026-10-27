@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import importlib.util
 import json
 import os
@@ -76,15 +77,14 @@ def cmd_mcp_config(args: argparse.Namespace) -> int:
 
 def cmd_serve_mcp(args: argparse.Namespace) -> int:
     from .api.bridge import Bridge
-    from .mcp.auth import KeyStore
     from .mcp import server as mcp_server
+    from .mcp.auth import KeyStore
     from .tools.registry import ToolScope
 
     bridge = Bridge()
     registry = bridge.build_live_registry()
     scopes: frozenset[ToolScope] = frozenset({ToolScope.READ})
     plaintext = str(args.key or os.environ.get("RIMFORGE_MCP_KEY", "")).strip()
-    keystore = None
     if plaintext:
         store_path = Path(args.key_store) if args.key_store else _app_root() / "data" / "mcp_keys.json"
         record = KeyStore(store_path).verify(plaintext)
@@ -129,10 +129,9 @@ def _attach_parent_console() -> None:
     if not ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
         return
     for name, path in (("stdin", "CONIN$"), ("stdout", "CONOUT$"), ("stderr", "CONOUT$")):
-        try:
-            setattr(sys, name, open(path, "r" if name == "stdin" else "w", encoding="utf-8"))
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            # 进程级 stdio 重定向：句柄须存活至进程结束，不能with关闭
+            setattr(sys, name, open(path, "r" if name == "stdin" else "w", encoding="utf-8"))  # noqa: SIM115
 
 
 def _report_fatal(exc: BaseException) -> None:

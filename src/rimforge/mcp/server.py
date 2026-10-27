@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+from contextlib import suppress
 from typing import Any
 
 from pydantic import BaseModel
@@ -112,10 +113,8 @@ def build_server(
             return error_result("INTERNAL", str(exc))
         finally:
             if audit_hook is not None:
-                try:
+                with suppress(Exception):  # audit must never break the call path
                     audit_hook(params.name, REQUEST_KEY.get(), started, ok, error)
-                except Exception:  # audit must never break the call path
-                    pass
         payload = shape_result(result)
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
