@@ -42,8 +42,12 @@
         <button class="rounded bg-bg-active px-2 py-1 text-[0.65rem] hover:opacity-80" @click="createKey">签发</button>
       </div>
       <div v-if="plaintext" class="mb-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[0.7rem]">
-        <div class="mb-1 font-bold text-amber-400">明文仅显示一次，请立即复制：</div>
-        <code class="break-all">{{ plaintext }}</code>
+        <div class="mb-1 font-bold text-amber-400">密钥已创建！明文仅显示这一次，请立即复制保存：</div>
+        <code class="block break-all">{{ plaintext }}</code>
+        <div class="mt-1 flex gap-2">
+          <button class="rounded bg-amber-500/30 px-2 py-0.5 text-[0.65rem] font-bold hover:bg-amber-500/40" @click="copyPlaintext">复制密钥</button>
+          <button class="text-[0.65rem] text-text-subtle underline" @click="plaintext = ''">我已保存</button>
+        </div>
       </div>
       <table class="w-full text-[0.7rem]">
         <thead class="text-left text-text-subtle">
@@ -51,7 +55,7 @@
         </thead>
         <tbody>
           <tr v-for="key in modStore.mcpKeys" :key="key.id" class="border-t border-border-base/40">
-            <td class="py-1">{{ key.name }}</td>
+            <td class="py-1">{{ key.name }}<span class="ml-1 font-mono text-[0.6rem] text-text-subtle">{{ key.id.slice(0, 8) }}</span></td>
             <td>{{ key.scopes.join(', ') }}</td>
             <td class="text-text-subtle">{{ key.last_used_at || '从未' }}</td>
             <td>
@@ -107,7 +111,7 @@ async function createKey() {
     toast.warning('请填写客户端名称')
     return
   }
-  const res = await modStore.mcpCreateKey(newKeyName.value.trim(), allowWrite.value ? 'read_write' : 'read')
+  const res = await modStore.mcpCreateKey(newKeyName.value.trim(), allowWrite.value ? 'write' : 'read')
   if (res?.ok) {
     plaintext.value = res.plaintext || ''
     newKeyName.value = ''
@@ -115,6 +119,15 @@ async function createKey() {
 }
 async function revoke(id) {
   await modStore.mcpRevokeKey(id)
+}
+
+async function copyPlaintext() {
+  try {
+    await navigator.clipboard.writeText(plaintext.value)
+    toast.success('密钥已复制')
+  } catch {
+    toast.error('剪贴板不可用')
+  }
 }
 
 onMounted(() => {

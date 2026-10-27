@@ -1264,7 +1264,7 @@ class Bridge:
         return {"items": [key.to_public() for key in self.keystore.list()]}
 
     def mcp_create_key(self, name: str, scope: str = "read") -> dict[str, Any]:
-        scopes = SCOPES_READ_WRITE if scope == "write" else SCOPES_READ
+        scopes = SCOPES_READ_WRITE if scope in ("write", "read_write") else SCOPES_READ
         key, plaintext = self.keystore.create(name, scopes)
         return {"ok": True, "key": key.to_public(), "plaintext": plaintext}
 

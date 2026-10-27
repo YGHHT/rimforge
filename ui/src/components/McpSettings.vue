@@ -74,7 +74,7 @@
         </thead>
         <tbody>
           <tr v-for="key in keys" :key="key.id" class="border-t border-border-base/50">
-            <td class="py-1.5 text-text-main">{{ key.name }}</td>
+            <td class="py-1.5 text-text-main">{{ key.name }}<span class="ml-1 font-mono text-[0.6rem] text-text-subtle">{{ key.id.slice(0, 8) }}</span></td>
             <td>{{ key.scopes.includes('write') ? '读写' : '只读' }}</td>
             <td class="text-text-subtle">{{ formatTime(key.created_at) }}</td>
             <td class="text-text-subtle">{{ key.last_used_at ? formatTime(key.last_used_at) : '从未' }}</td>
