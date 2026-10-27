@@ -48,11 +48,29 @@
       </div>
     </div>
 
-    <EmptyPanel
-      v-else-if="active === 'workshop'"
-      title="工坊更新待接入"
-      reason="依赖 Steam 集成，用于已订阅项的更新检测与批量更新。"
-    />
+    <!-- 工坊更新：Steam Web API 匿名检测（ACF timeupdated vs 服务器 time_updated） -->
+    <div v-else-if="active === 'workshop'" class="flex-1 overflow-y-auto p-4">
+      <div class="mx-auto w-full max-w-3xl">
+        <div class="mb-2 flex items-center gap-2">
+          <span class="text-xs font-bold">Steam 创意工坊更新</span>
+          <span class="text-[0.65rem] text-text-subtle">匿名 Web API · 无需 API key · 依据 appworkshop_294100.acf 对比</span>
+          <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" :disabled="checking" @click="checkWorkshop">
+            {{ checking ? '检测中…' : '检查工坊更新' }}
+          </button>
+        </div>
+        <div v-if="workshopError" class="mb-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[0.7rem] text-amber-400">{{ workshopError }}</div>
+        <div v-if="workshopResult" class="mb-2 text-[0.65rem] text-text-subtle">共检测 {{ workshopResult.checked }} 项，有更新 {{ workshopResult.update_count }} 项</div>
+        <div class="divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
+          <div v-for="item in workshopResult?.updates || []" :key="item.workshop_id" class="flex items-center gap-2 px-3 py-2 text-[0.7rem]">
+            <span class="min-w-0 flex-1 truncate">{{ item.title }}</span>
+            <span class="text-text-subtle">本地 {{ formatStamp(item.local_timeupdated) }}</span>
+            <span class="text-accent-warn">→ {{ formatStamp(item.remote_time_updated) }}</span>
+            <button class="rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="modStore.openExternal(item.url)">工坊页</button>
+          </div>
+        </div>
+        <p v-if="workshopResult && !workshopResult.updates.length" class="mt-3 text-center text-[0.7rem] text-text-subtle">全部已订阅项均为最新。</p>
+      </div>
+    </div>
 
     <!-- 外部数据 -->
     <div v-else-if="active === 'external'" class="flex-1 overflow-y-auto p-4">
@@ -99,6 +117,25 @@ const report = ref(null)
 async function check() {
   const res = await modStore.versionCheck()
   if (res?.items) report.value = res
+}
+
+// ---- 工坊更新 ----
+const checking = ref(false)
+const workshopResult = ref(null)
+const workshopError = ref('')
+
+async function checkWorkshop() {
+  checking.value = true
+  workshopError.value = ''
+  const res = await modStore.workshopUpdateCheck()
+  checking.value = false
+  if (res?.ok) workshopResult.value = res
+  else workshopError.value = res?.error?.message || '检测失败'
+}
+
+function formatStamp(seconds) {
+  if (!seconds) return '—'
+  return new Date(seconds * 1000).toISOString().slice(0, 16).replace('T', ' ')
 }
 
 const externalData = [

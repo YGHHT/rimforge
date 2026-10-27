@@ -72,7 +72,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 
@@ -91,6 +91,19 @@ async function create() {
     form.name = ''
     form.configPath = ''
   }
+}
+
+// 克隆当前环境（RimSort InstanceService 语义）：复制配置 + 可选复制本地 Mods
+const cloneName = ref('')
+const cloneMods = ref(false)
+
+async function clone() {
+  if (!cloneName.value.trim()) {
+    toast.warning('请填写新环境名称')
+    return
+  }
+  const res = await modStore.cloneInstance(cloneName.value.trim(), cloneMods.value)
+  if (res?.ok) cloneName.value = ''
 }
 
 async function removeInstance(instance) {

@@ -43,6 +43,19 @@
             class="ml-auto w-40 rounded-md border border-border-base bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
           />
           <span class="text-[0.6rem] text-text-subtle">{{ filteredBlocks.length }} 块</span>
+          <button
+            type="button"
+            class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+            :class="tailing ? 'bg-accent-success/15 text-accent-success' : 'text-text-subtle hover:bg-bg-hover'"
+            :title="tailing ? '实时监控中，点击停止' : '实时监控该日志（RimSort watchdog 语义）'"
+            @click="toggleTail"
+          >{{ tailing ? '● 实时' : '实时' }}</button>
+          <button
+            type="button"
+            class="rounded px-1.5 py-0.5 text-[0.6rem] text-text-subtle hover:bg-bg-hover"
+            title="把归因后的日志摘要上传 rentry.org 并复制链接"
+            @click="uploadRentry"
+          >上传</button>
         </div>
         <div class="flex-1 overflow-y-auto p-2">
           <p v-if="!modStore.logBlocks.length" class="p-4 text-center text-xs text-text-subtle">选择日志文件查看错误块。</p>
@@ -241,8 +254,29 @@ async function loadAppLog() {
   await modStore.getAppLog(300)
 }
 
+const tailing = ref(false)
+async function toggleTail() {
+  if (!activeFile.value) return
+  if (tailing.value) {
+    await modStore.logTailStop(activeFile.value)
+    tailing.value = false
+  } else {
+    const res = await modStore.logTailStart(activeFile.value)
+    if (res?.ok) {
+      tailing.value = true
+      toast.success('实时监控已开启（每秒轮询增量）')
+    }
+  }
+}
+
+async function uploadRentry() {
+  if (!activeFile.value) return
+  await modStore.shareLogToRentry(activeFile.value)
+}
+
 async function openFile(name) {
   activeFile.value = name
+  tailing.value = false
   await modStore.readLogBlocks(name, chosenLevels.value)
 }
 

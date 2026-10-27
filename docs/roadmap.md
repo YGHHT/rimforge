@@ -83,8 +83,20 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 - **E 功能页**：文件搜索 / 残留清理 / 传输（六格式）/ 数据 + 工具（规则库管理卡）。✅
 - **F 重后端 + 收尾**：贴图优化 / 补全 / 设置多 tab / 引导；全量回归（44 测试/ruff/mypy/build 全绿）。✅
 
-## 后续展望（未排期）
+## 批次 G（三项目剩余功能全量复刻）✅
 
-- Steam 集成：SteamCMD 下载、Workshop DB、订阅管理、内置浏览（RimCrow/RimSort 语义）。
-- Git 模组源（GitHub/GitLab/GitGud/zip 直链）。
-- 多实例克隆、todds 外部工具、RimSort 五套外部社区 DB（Use This Instead / No Version Warning 等）。
+- **工坊更新检测**：Steam Web API 匿名 GetPublishedFileDetails 批量查询 vs ACF timeupdated（无需 key），
+  更新页「工坊更新」tab 真实可用。
+- **外部社区 DB 家族**：Steam Workshop DB / Use This Instead / No Version Warning / RimWorld Versions，
+  统一 ZIP 下载管理器（补全页「加载社区库」即用）。
+- **Git 模组源**：GitHub / GitLab / GitGud release + zip 直链订阅、下载部署、部署记录、卸载清理。
+- **SteamCMD 管理器**：下载官方二进制、匿名批量下载工坊内容、导入游戏 Workshop 目录。
+- **实时日志**：轮询式 tail（RimSort watchdog 语义），诊断页实时开关；MCP read_log_since 增量读取。
+- **rentry 分享**：归因日志一键上传（诊断页「上传」）。
+- **实例克隆 / 数据备份恢复**：环境克隆（配置+可选本地 Mods）、data 根备份 zip 与恢复（路径守卫）。
+
+## 已知边界（语义等价替代）
+
+- Steamworks 客户端 IPC（RimSort SteamworksPy）：以 steam:// 协议引导与 SteamCMD 路径替代。
+- todds 外部工具：RimForge 自有无损贴图管线已覆盖其用户语义。
+- RimCrow 翻译覆盖语言包 / AI 别名批量生成：属 UI 装饰层，后续按需补。

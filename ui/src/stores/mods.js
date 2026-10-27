@@ -38,6 +38,9 @@ export const useModStore = defineStore('mods', {
     versionReport: null,
     appLog: { lines: [], path: '' },
     pendingSortConflict: null,
+    externalDbs: [],
+    gitSources: [],
+    workshopUpdate: null,
     redoStack: [],
   }),
   getters: {
@@ -617,6 +620,94 @@ export const useModStore = defineStore('mods', {
     async auditLog(limit = 50) {
       const res = await call('get_audit_log', limit)
       if (res?.items) this.audit = res.items
+      return res
+    },
+    // ---- 批次 G：Steam / 外部 DB / Git 源 / 实时日志 / 分享 / 实例 ----
+    async workshopUpdateCheck() {
+      const res = await call('workshop_update_check')
+      if (res?.ok) toast.success(`检测完成：${res.checked} 项，${res.update_count} 个有更新`)
+      return res
+    },
+    async externalDbsStatus() {
+      const res = await call('external_dbs_status')
+      if (res?.items) this.externalDbs = res.items
+      return res
+    },
+    async externalDbUpdate(name) {
+      const res = await call('external_db_update', name)
+      if (res?.ok) toast.success(`${name} 已更新：${res.entry_count} 条`)
+      else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async externalDbLookup(name, packageId) {
+      return call('external_db_lookup', name, packageId)
+    },
+    async gitSourceList() {
+      const res = await call('git_source_list')
+      if (res?.items) this.gitSources = res.items
+      return res
+    },
+    async gitSourceInstall(name, kind, repo, zipUrl) {
+      const res = await call('git_source_install', name, kind, repo, zipUrl || '')
+      if (res?.ok) {
+        toast.success(`已部署「${name}」（${res.source.resolved_tag}），重新扫描后可用`)
+        await this.gitSourceList()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async gitSourceRemove(name, deleteFiles) {
+      const res = await call('git_source_remove', name, !!deleteFiles)
+      if (res?.ok) await this.gitSourceList()
+      return res
+    },
+    async steamcmdStatus() {
+      return call('steamcmd_status')
+    },
+    async steamcmdDownload() {
+      const res = await call('steamcmd_download')
+      if (res?.ok) toast.success('SteamCMD 已下载就绪')
+      else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async steamcmdDownloadItems(ids) {
+      const res = await call('steamcmd_download_items', ids)
+      if (res?.ok) toast.success('SteamCMD 下载任务已执行，可导入')
+      else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async steamcmdImport() {
+      const res = await call('steamcmd_import')
+      if (res?.ok) {
+        toast.success(`已导入 ${res.moved.length} 个工坊模组`)
+        await this.rescan()
+      }
+      return res
+    },
+    async logTailStart(name) {
+      return call('log_tail_start', name)
+    },
+    async logTailStop(name) {
+      return call('log_tail_stop', name)
+    },
+    async shareLogToRentry(name) {
+      const res = await call('share_log_to_rentry', name)
+      if (res?.ok) {
+        toast.success(`已上传：${res.url}`)
+        try { await navigator.clipboard.writeText(res.url) } catch { /* 剪贴板不可用则忽略 */ }
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async cloneInstance(name, includeLocalMods) {
+      const res = await call('clone_instance', name, !!includeLocalMods, true)
+      if (res?.ok) {
+        toast.success(`已克隆环境「${name}」`)
+        await this.loadInstances()
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async backupData() {
+      const res = await call('backup_data')
+      if (res?.ok) toast.success(`已备份到 ${res.archive}`)
       return res
     },
     async importModZip(zipPath) {

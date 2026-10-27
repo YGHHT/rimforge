@@ -38,16 +38,42 @@
     </div>
 
     <div class="rounded-md border border-border-base bg-bg-surface p-3">
-      <div class="text-xs font-bold">Use This Instead</div>
-      <p class="mt-1 text-[0.65rem] text-text-subtle">
-        该区域依赖 RimSort 社区「替代模组」数据库，将在社区数据库接入后启用；当前为占位。
-      </p>
+      <div class="mb-2 flex items-center gap-2">
+        <span class="text-xs font-bold">Use This Instead</span>
+        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="loadUti">加载社区库</button>
+      </div>
+      <div v-if="utiLoaded" class="text-[0.65rem] text-text-subtle">社区替代库已就绪——在下方「Git 来源安装」装好模组后，缺失依赖会自动尝试匹配替代推荐。</div>
+      <p v-else class="mt-1 text-[0.65rem] text-text-subtle">点击「加载社区库」获取 RimSort 社区维护的替代模组推荐（一次性下载）。</p>
+    </div>
+
+    <div class="rounded-md border border-border-base bg-bg-surface p-3">
+      <div class="mb-2 flex items-center gap-2">
+        <span class="text-xs font-bold">Git 来源安装</span>
+        <span class="text-[0.65rem] text-text-subtle">GitHub / GitLab / GitGud release 或 zip 直链，部署到本地 Mods</span>
+      </div>
+      <div class="grid grid-cols-[120px_110px_1fr_1fr_auto] gap-1.5">
+        <input v-model="srcName" placeholder="名称" class="rounded border border-border-base bg-bg-inset px-2 py-1.5 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60" />
+        <select v-model="srcKind" class="rounded border border-border-base bg-bg-inset px-2 py-1.5 text-[0.65rem] text-text-main outline-none">
+          <option value="github">GitHub</option>
+          <option value="gitlab">GitLab</option>
+          <option value="gitgud">GitGud</option>
+          <option value="url">zip 直链</option>
+        </select>
+        <input v-model="srcRepo" placeholder="owner/repo 或 release zip 直链" class="rounded border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60" />
+        <input v-model="srcUrl" placeholder="kind=url 时的直链（可选）" class="rounded border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60" />
+        <button class="rounded bg-accent-primary/90 px-3 py-1.5 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary" @click="installSource">安装</button>
+      </div>
+      <div v-for="source in modStore.gitSources" :key="source.name" class="mt-1.5 flex items-center gap-2 rounded border border-border-base bg-bg-muted px-2 py-1 text-[0.65rem]">
+        <span class="font-bold">{{ source.name }}</span>
+        <span class="text-text-subtle">{{ source.kind }} · {{ source.repo }} · {{ source.resolved_tag }}</span>
+        <button class="ml-auto text-accent-danger underline" @click="modStore.gitSourceRemove(source.name, true)">卸载并删除文件</button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 
@@ -71,6 +97,31 @@ async function analyze() {
   if (!missing.value.length) toast.info('当前启用列表未发现缺失依赖')
 }
 
+// ---- Use This Instead + Git 来源 ----
+const utiLoaded = ref(false)
+const srcName = ref('')
+const srcKind = ref('github')
+const srcRepo = ref('')
+const srcUrl = ref('')
+
+async function loadUti() {
+  const res = await modStore.externalDbUpdate('use_this_instead')
+  if (res?.ok) utiLoaded.value = true
+}
+
+async function installSource() {
+  if (!srcName.value.trim() || !srcRepo.value.trim()) {
+    toast.warning('名称与来源都不能为空')
+    return
+  }
+  const res = await modStore.gitSourceInstall(srcName.value.trim(), srcKind.value, srcRepo.value.trim(), srcUrl.value.trim())
+  if (res?.ok) {
+    srcName.value = ''
+    srcRepo.value = ''
+    srcUrl.value = ''
+  }
+}
+
 function workshopSearchUrl(packageId) {
   const [author, name] = packageId.split('.')
   return `https://steamcommunity.com/workshop/browse/?searchtext=${encodeURIComponent(name || packageId)}`
@@ -84,3 +135,7 @@ async function openUrl(url) {
   await modStore.openExternal(url)
 }
 </script>
+
+onMounted(() => {
+  void modStore.gitSourceList()
+})

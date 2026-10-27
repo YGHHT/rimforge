@@ -77,6 +77,30 @@
           </p>
         </template>
 
+        <!-- SteamCMD -->
+        <template v-else-if="activeTool === 'steamcmd'">
+          <div class="mb-2 flex items-center gap-2 text-[0.7rem]">
+            <span :class="steamcmdInfo?.installed ? 'text-accent-success' : 'text-accent-warn'">
+              {{ steamcmdInfo?.installed ? `已安装：${steamcmdInfo.path}` : '未安装' }}
+            </span>
+            <button class="ml-auto rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary" @click="modStore.steamcmdDownload().then(loadSteamcmd)">
+              {{ steamcmdInfo?.installed ? '重新下载' : '下载 SteamCMD' }}
+            </button>
+          </div>
+          <p class="mb-2 text-[0.6rem] leading-4 text-text-subtle">
+            匿名登录下载工坊内容（多数创意工坊物品可用，需登录的内容除外）。下载完成后「导入」会把内容搬进游戏 Workshop 目录并重新扫描。
+          </p>
+          <div class="flex gap-1.5">
+            <input
+              v-model="steamIdsInput"
+              placeholder="工坊 ID，逗号分隔，如 818773962,2890901044"
+              class="min-w-0 flex-1 rounded-md border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+            />
+            <button class="rounded bg-bg-inset px-2.5 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="downloadSteamItems">下载</button>
+            <button class="rounded bg-accent-cool/90 px-2.5 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-cool" @click="importSteamItems">导入游戏</button>
+          </div>
+        </template>
+
         <!-- 模组设置文件 -->
         <template v-else-if="activeTool === 'settings'">
           <p v-if="settingsInfo && !settingsInfo.items.length" class="text-text-subtle">{{ settingsInfo.note || '没有模组设置条目。' }}</p>
@@ -152,6 +176,7 @@ const tools = [
   { id: 'settings', label: '模组设置文件', desc: '查看 / 删除设置条目' },
   { id: 'transfer', label: '模组包传输', desc: '模组 zip 导出 / 导入' },
   { id: 'rulesdb', label: '规则库管理', desc: '社区规则库状态与更新' },
+  { id: 'steamcmd', label: 'SteamCMD', desc: '工坊模组下载 / 导入' },
 ]
 
 // 专属页面入口（贴图/残留/搜索/规则/清单传输的完整工作台在各页面）
@@ -166,12 +191,29 @@ const pageJumps = [
 
 const activeTool = ref('settings')
 const activeLabel = computed(() => tools.find((tool) => tool.id === activeTool.value)?.label || '')
-const canRefresh = computed(() => ['settings', 'rulesdb'].includes(activeTool.value))
+const canRefresh = computed(() => ['settings', 'rulesdb', 'steamcmd'].includes(activeTool.value))
 
 const settingsInfo = ref(null)
 const exportPid = ref('')
 const importPath = ref('')
 const rulesDbInfo = ref(null)
+const steamcmdInfo = ref(null)
+const steamIdsInput = ref('')
+
+async function loadSteamcmd() {
+  steamcmdInfo.value = await modStore.steamcmdStatus()
+}
+async function downloadSteamItems() {
+  const ids = steamIdsInput.value.split(/[ ,，;；]/).map((s) => s.trim()).filter((s) => /^\d+$/.test(s))
+  if (!ids.length) {
+    toast.warning('请填入工坊 ID（数字，逗号分隔）')
+    return
+  }
+  await modStore.steamcmdDownloadItems(ids)
+}
+async function importSteamItems() {
+  await modStore.steamcmdImport()
+}
 
 async function loadRulesDb() {
   rulesDbInfo.value = await modStore.rulesDbStatus()
@@ -198,6 +240,7 @@ async function openTool(id) {
         settingsInfo.value = res
       }
     } else if (id === 'rulesdb') await loadRulesDb()
+    else if (id === 'steamcmd') await loadSteamcmd()
   } catch (error) {
     toast.error(`加载失败：${error?.message || error}`)
   }

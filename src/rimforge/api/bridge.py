@@ -35,16 +35,20 @@ from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
 from ..core.sorter import build_issues_payload, sort_mods
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
+from ..services import instance_ops
 from ..services.audit import AuditStore
 from ..services.collections import CollectionMod, CollectionStore
 from ..services.error_history import ErrorHistoryStore
+from ..services.external_dbs import ExternalDbManager
 from ..services.file_search import search_mod_content
 from ..services.game_paths import GamePaths
 from ..services.game_paths import detect as detect_game_paths
+from ..services.git_source import GitSourceService
 from ..services.groups import GroupStore
 from ..services.load_order import LoadOrderStore, read_mods_config, version_token, write_mods_config
 from ..services.load_order_formats import export_load_order as export_order_text
 from ..services.load_order_formats import import_load_order as import_order_text
+from ..services.log_tail import LogTail
 from ..services.logs import (
     DEFAULT_ENRICHERS,
     AssemblyNameEnricher,
@@ -54,11 +58,14 @@ from ..services.logs import (
 )
 from ..services.mods_scan import scan_mods
 from ..services.profiles import InstanceStore
+from ..services.rentry import share_text
 from ..services.residue import scan_residue
 from ..services.rules_db import RulesDbService
 from ..services.share_code import decode as decode_share_code
 from ..services.share_code import encode as encode_share_code
 from ..services.snapshots import SnapshotService
+from ..services.steam_web import compare_updates, query_published_files
+from ..services.steamcmd import SteamCmdService
 from ..services.user_data import UserDataStore
 from ..services.user_rules import UserRulesStore
 from ..tools.read import ReadContext, register_read_tools
@@ -144,6 +151,11 @@ class Bridge:
         self.rules_db = RulesDbService(self.root / "data")
         self.user_data = UserDataStore(self.root / "data" / "user_data.json")
         self.error_history = ErrorHistoryStore(self.root / "data" / "logs" / "error_history.jsonl")
+        self.external_dbs = ExternalDbManager(self.root / "data")
+        self.git_sources = GitSourceService(self.root / "data" / "mod_sources.json", self.paths.mods_dir if self.paths else None)
+        self.steamcmd = SteamCmdService(self.root / "data")
+        self._log_tails: dict[str, LogTail] = {}
+        self.log_paths: dict[str, Path] = {}
         self.mcp_server: Any = None
         self.mcp_thread: Any = None
         self.mcp_port = 18971
@@ -1506,6 +1518,195 @@ class Bridge:
             self._set_active(resolved)
             payload["applied"] = len(resolved)
         return payload
+
+
+    # ---- workshop update check (更新页，Steam Web API 匿名检测) ----
+
+    def workshop_update_check(self) -> dict[str, Any]:
+        """Compare ACF timeupdated against Steam's time_updated (anonymous)."""
+        if self.paths is None or self.paths.workshop_dir is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "Workshop 目录未配置"}}
+        acf = _parse_workshop_acf(self.paths.workshop_dir)
+        if not acf:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未找到 appworkshop_294100.acf（先在 Steam 里订阅并运行一次游戏）"}}
+        local = {wid: int(meta.get("timeupdated") or 0) for wid, meta in acf.items()}
+        local = {wid: stamp for wid, stamp in local.items() if stamp > 0}
+        if not local:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "ACF 中没有工坊条目"}}
+        remote = query_published_files(list(local.keys()))
+        if not remote:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "Steam Web API 不可达（检查网络）"}}
+        updates = compare_updates(local, remote)
+        return {
+            "ok": True,
+            "checked": len(remote),
+            "updates": updates,
+            "update_count": len(updates),
+        }
+
+    # ---- external community databases (RimSort 数据库家族) ----
+
+    def external_dbs_status(self) -> dict[str, Any]:
+        return {"items": self.external_dbs.status_all()}
+
+    def external_db_update(self, name: str) -> dict[str, Any]:
+        try:
+            status = self.external_dbs.get(name).update()
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, **status.to_public()}
+
+    def external_db_lookup(self, name: str, package_id: str) -> dict[str, Any]:
+        return {"ok": True, "entry": self.external_dbs.get(name).entries_for(package_id)}
+
+    # ---- git mod sources (RimCrow git 来源) ----
+
+    def git_source_list(self) -> dict[str, Any]:
+        return {"items": self.git_sources.list()}
+
+    def git_source_install(self, name: str, kind: str, repo: str, zip_url: str = "") -> dict[str, Any]:
+        mods_dir = self.paths.mods_dir if self.paths else None
+        try:
+            record = self.git_sources.install(name, kind, repo, zip_url=zip_url, mods_dir=mods_dir)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "source": record}
+
+    def git_source_remove(self, name: str, delete_files: bool = False) -> dict[str, Any]:
+        return {"ok": self.git_sources.remove(name, delete_files=delete_files)}
+
+    # ---- steamcmd (SteamCMD 管理器) ----
+
+    def steamcmd_status(self) -> dict[str, Any]:
+        return self.steamcmd.status()
+
+    def steamcmd_download(self) -> dict[str, Any]:
+        try:
+            return {"ok": True, **self.steamcmd.download()}
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+
+    def steamcmd_download_items(self, workshop_ids: list[str]) -> dict[str, Any]:
+        try:
+            return self.steamcmd.download_workshop_items(workshop_ids)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+
+    def steamcmd_import(self) -> dict[str, Any]:
+        workshop = self.paths.workshop_dir if self.paths else None
+        result = self.steamcmd.import_downloaded(workshop)
+        if result.get("ok"):
+            threading.Thread(target=self._background_scan, name="rimforge-scan", daemon=True).start()
+        return result
+
+    # ---- log tail (实时日志) ----
+
+    def log_tail_start(self, name: str) -> dict[str, Any]:
+        path = self.log_paths.get(name)
+        if path is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"未知日志文件: {name}"}}
+        existing = self._log_tails.get(name)
+
+        def on_append(chunk: str) -> None:
+            current = self.log_files.get(name, "")
+            self.log_files[name] = (current + chunk)[-LOG_READ_CAP:]
+
+        if existing is None or not existing.running:
+            tail = LogTail(path, on_append)
+            self._log_tails[name] = tail
+            tail.start()
+        return {"ok": True, "tailing": name}
+
+    def log_tail_stop(self, name: str) -> dict[str, Any]:
+        tail = self._log_tails.pop(name, None)
+        if tail:
+            tail.stop()
+        return {"ok": True}
+
+    def log_tail_status(self) -> dict[str, Any]:
+        return {"items": [{"name": name, "running": tail.running} for name, tail in self._log_tails.items()]}
+
+    def read_log_since(self, name: str, since: int = 0) -> dict[str, Any]:
+        """Incremental read (MCP since_token semantics)."""
+        path = self.log_paths.get(name)
+        if path is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"未知日志文件: {name}"}}
+        text, offset = LogTail(path, lambda _chunk: None).read_since(since)
+        blocks = parse_log_text(text, enrichers=self._log_enrichers()) if text.strip() else []
+        return {"ok": True, "blocks": [b.model_dump(mode="json") for b in blocks[:50]], "next_token": offset}
+
+    # ---- rentry share ----
+
+    def share_text_to_rentry(self, text: str) -> dict[str, Any]:
+        try:
+            return {"ok": True, **share_text(text)}
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+
+    def share_log_to_rentry(self, name: str) -> dict[str, Any]:
+        text = self.log_files.get(name)
+        if not text:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "日志为空"}}
+        blocks = parse_log_text(text, enrichers=self._log_enrichers())
+        lines = [f"# RimForge 日志分享：{name}", ""]
+        for block in blocks[:60]:
+            lines.append(f"## [{block.level}] {block.message}（×{block.count}）")
+            if block.related_mods:
+                lines.append(f"嫌疑模组：{', '.join(block.related_mods)}")
+            if block.diagnosis:
+                lines.append(f"归因：{block.diagnosis}")
+            lines.append("")
+        return self.share_text_to_rentry("\n".join(lines))
+
+    # ---- instance clone / backup (RimSort 实例语义) ----
+
+    def clone_instance(self, name: str, include_local_mods: bool = False, confirm: bool = False) -> dict[str, Any]:
+        if not confirm:
+            return {"ok": False, "error": {"code": "TOOL_NEEDS_CONFIRMATION", "message": "克隆需要 confirm=true"}}
+        active = next((i for i in self.instances.list() if i.id == self.active_instance_id), None)
+        if active is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "没有活动环境"}}
+        slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name.strip())[:40] or "clone"
+        target_config = self.root / "data" / "profiles" / slug / "ModsConfig.xml"
+        try:
+            result = instance_ops.clone_profile_files(
+                Path(active.config_path),
+                target_config,
+                include_local_mods=include_local_mods,
+                local_mods_dir=self.paths.mods_dir if self.paths else None,
+                target_mods_dir=self.paths.mods_dir if self.paths else None,
+            )
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        try:
+            created = self.instances.add(name, str(target_config))
+        except ValueError as exc:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(exc)}}
+        return {"ok": True, "instance": created.to_public(), **result}
+
+    def backup_data(self) -> dict[str, Any]:
+        try:
+            archive = instance_ops.backup_data_root(self.root)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "archive": str(archive)}
+
+    def restore_data(self, archive_path: str, confirm: bool = False) -> dict[str, Any]:
+        if not confirm:
+            return {"ok": False, "error": {"code": "TOOL_NEEDS_CONFIRMATION", "message": "恢复需要 confirm=true"}}
+        try:
+            result = instance_ops.restore_data_root(Path(archive_path), self.root)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, **result}
 
 
 
