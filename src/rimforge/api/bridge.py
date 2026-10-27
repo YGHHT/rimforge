@@ -760,17 +760,6 @@ class Bridge:
         self._set_active(parsed.active_ids)
         return {"ok": True, "safety_snapshot_id": safety.snapshot_id, "active_ids": list(self.active_ids)}
 
-    def export_order(self, fmt: str = "text") -> dict[str, Any]:
-        """Serialize the current order. text/json/csv are supported."""
-        ids = list(self.active_ids)
-        if fmt == "json":
-            text = json.dumps({"activeMods": ids}, ensure_ascii=False, indent=2)
-        elif fmt == "csv":
-            text = "\n".join(f"{index + 1},{pid}" for index, pid in enumerate(ids))
-        else:
-            text = "\n".join(ids)
-        return {"text": text, "count": len(ids), "format": fmt}
-
     def import_order(self, text: str) -> dict[str, Any]:
         """Parse a pasted order. Accepts JSON, numbered CSV lines or plain packageIds."""
         import json as jsonlib
@@ -1272,22 +1261,6 @@ class Bridge:
     def order_token(self) -> str:
         return version_token(self.active_ids)
 
-
-def _to_domain_mod(raw: dict[str, Any]) -> Mod:
-    source = ModSource.CORE if raw.get("source") == "core" else ModSource(raw.get("source", "local"))
-    return Mod(
-        package_id=raw["package_id"],
-        name=raw.get("name", ""),
-        author=raw.get("author", ""),
-        version=raw.get("version", ""),
-        source=source,
-        dependencies=list(raw.get("dependencies", [])),
-        load_after=list(raw.get("load_after", [])),
-        load_before=list(raw.get("load_before", [])),
-        incompatible_with=list(raw.get("incompatible_with", [])),
-    )
-
-
     # ---- workspace summary (工作台) ----
 
     def get_workspace_summary(self) -> dict[str, Any]:
@@ -1533,5 +1506,22 @@ def _to_domain_mod(raw: dict[str, Any]) -> Mod:
             self._set_active(resolved)
             payload["applied"] = len(resolved)
         return payload
+
+
+
+def _to_domain_mod(raw: dict[str, Any]) -> Mod:
+    source = ModSource.CORE if raw.get("source") == "core" else ModSource(raw.get("source", "local"))
+    return Mod(
+        package_id=raw["package_id"],
+        name=raw.get("name", ""),
+        author=raw.get("author", ""),
+        version=raw.get("version", ""),
+        source=source,
+        dependencies=list(raw.get("dependencies", [])),
+        load_after=list(raw.get("load_after", [])),
+        load_before=list(raw.get("load_before", [])),
+        incompatible_with=list(raw.get("incompatible_with", [])),
+    )
+
 
 __all__ = ["Bridge", "ReadContext", "WriteContext", "register_read_tools", "register_write_tools"]
