@@ -4,11 +4,21 @@
       <TabButton v-for="tab in tabs" :key="tab.id" :active="active === tab.id" @click="active = tab.id">
         {{ tab.label }}
       </TabButton>
-      <span v-if="active === 'log' && activeFile" class="ml-auto self-center pr-2 text-[0.65rem] text-text-subtle">{{ activeFile }}</span>
+      <div v-if="active === 'log'" class="ml-2 flex items-center gap-0.5 self-center">
+        <button
+          v-for="source in logSources"
+          :key="source.value"
+          type="button"
+          class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+          :class="logSource === source.value ? 'bg-accent-primary/15 text-accent-primary' : 'text-text-subtle hover:bg-bg-hover'"
+          @click="setLogSource(source.value)"
+        >{{ source.label }}</button>
+      </div>
+      <span v-if="active === 'log' && logSource === 'game' && activeFile" class="ml-auto self-center pr-2 text-[0.65rem] text-text-subtle">{{ activeFile }}</span>
     </div>
 
-    <!-- 日志 -->
-    <div v-if="active === 'log'" class="flex min-h-0 flex-1">
+    <!-- 日志：游戏 -->
+    <div v-if="active === 'log' && logSource === 'game'" class="flex min-h-0 flex-1">
       <div class="flex w-48 shrink-0 flex-col border-r border-border-base">
         <div class="border-b border-border-base px-3 py-2 text-[0.65rem] font-bold text-text-subtle">日志文件</div>
         <div class="flex-1 overflow-y-auto p-1">
@@ -157,8 +167,8 @@
       </div>
     </div>
 
-    <!-- 应用日志 -->
-    <div v-else-if="active === 'applog'" class="flex-1 overflow-y-auto p-2">
+    <!-- 日志：应用 -->
+    <div v-else-if="active === 'log' && logSource === 'app'" class="flex-1 overflow-y-auto p-2">
       <div class="mb-2 flex items-center gap-2">
         <span class="text-[0.65rem] text-text-subtle">{{ modStore.appLog.path }}</span>
         <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="loadAppLog">刷新</button>
@@ -198,17 +208,26 @@ onMounted(async () => {
 })
 
 const tabs = [
-  { id: 'log', label: '游戏日志' },
+  { id: 'log', label: '日志' },
   { id: 'attribution', label: '错误归因' },
   { id: 'troubleshoot', label: '故障排除' },
   { id: 'graph', label: '依赖图' },
-  { id: 'applog', label: '应用日志' },
 ]
 const active = computed({
   get: () => ui.diagnosticsTab,
   set: (value) => { ui.diagnosticsTab = value },
 })
 const activeFile = ref('')
+const logSource = ref('game')
+const logSources = [
+  { value: 'game', label: '游戏' },
+  { value: 'app', label: '应用' },
+]
+
+function setLogSource(value) {
+  logSource.value = value
+  if (value === 'app') loadAppLog()
+}
 const chosenLevels = ref([])
 const logQuery = ref('')
 
@@ -248,7 +267,7 @@ const levels = [
 
 watch(active, (tab) => {
   if (tab === 'attribution' && activeFile.value) modStore.loadErrorSummary(activeFile.value)
-  if (tab === 'applog') loadAppLog()
+  if (tab === 'log' && logSource.value === 'app') loadAppLog()
 })
 
 const appLogText = computed(() => (modStore.appLog?.lines || []).join('\n'))

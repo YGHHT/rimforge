@@ -62,7 +62,7 @@ const commands = computed(() => {
     id: `page:${page.id}`,
     category: '页面',
     label: `打开「${page.label}」`,
-    hint: `Ctrl+${index + 1}`,
+    hint: index < 9 ? `Ctrl+${index + 1}` : '',
     run: () => ui.navigate(page.id),
   }))
   list.push(

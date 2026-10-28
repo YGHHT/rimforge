@@ -25,7 +25,7 @@
       <div class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="border-b border-border-base px-3 py-2 text-[0.7rem] text-text-subtle">
           {{ outcome.total ?? 0 }} 条命中 · 扫描 {{ outcome.files_scanned ?? 0 }} 个文件
-          <span v-if="outcome.truncated" class="text-amber-400">（已达上限，结果被截断）</span>
+          <span v-if="outcome.truncated" class="text-accent-warn">（已达上限，结果被截断）</span>
         </div>
         <div class="flex-1 overflow-auto p-1">
           <div

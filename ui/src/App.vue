@@ -1,10 +1,13 @@
 <template>
-  <div class="flex h-screen w-full flex-col bg-bg-deep text-text-main select-none">
-    <AppHeader />
-    <main class="flex flex-1 min-h-0 p-1">
-      <component :is="activePageComponent" :key="ui.activePage" />
-    </main>
-    <AppFooter />
+  <div class="flex h-screen w-full select-none bg-bg-deep p-1 text-text-main">
+    <AppSidebar />
+    <div class="ml-1 flex min-w-0 flex-1 flex-col">
+      <AppHeader />
+      <main class="mt-1 flex min-h-0 flex-1">
+        <component :is="activePageComponent" :key="ui.activePage" class="min-w-0 flex-1" />
+      </main>
+      <AppFooter class="mt-1" />
+    </div>
     <AppToasts />
     <CommandPalette v-model:open="ui.paletteOpen" />
     <DiffOverlay v-model:open="ui.diffOpen" />
@@ -13,6 +16,8 @@
     <RulesOverlay v-model:open="ui.rulesOpen" />
     <FirstRunSetup v-model:open="ui.firstRunOpen" />
     <ConflictResolver />
+    <AppConfirm />
+    <AppContextMenu />
   </div>
 </template>
 
@@ -21,8 +26,11 @@ import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useUiStore, PAGES } from './stores/ui'
 import { useModStore } from './stores/mods'
 import AppHeader from './components/AppHeader.vue'
+import AppSidebar from './components/AppSidebar.vue'
 import AppFooter from './components/AppFooter.vue'
 import AppToasts from './components/AppToasts.vue'
+import AppConfirm from './components/AppConfirm.vue'
+import AppContextMenu from './components/AppContextMenu.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import DiffOverlay from './components/DiffOverlay.vue'
 import IssuesOverlay from './components/IssuesOverlay.vue'
@@ -32,7 +40,6 @@ import FirstRunSetup from './components/FirstRunSetup.vue'
 import SortingPage from './pages/SortingPage.vue'
 import InventoryPage from './pages/InventoryPage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
-import ToolsPage from './pages/ToolsPage.vue'
 import UpdatesPage from './pages/UpdatesPage.vue'
 import DataPage from './pages/DataPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
@@ -62,7 +69,6 @@ const PAGE_COMPONENTS = {
   transfer: TransferPage,
   filesearch: FileSearchPage,
   data: DataPage,
-  tools: ToolsPage,
   settings: SettingsPage,
   guide: GuidePage,
 }
@@ -124,7 +130,7 @@ onMounted(() => {
     const savedLocale = modStore.settings?.locale
     if (savedLocale === 'zh' || savedLocale === 'en') ui.setLocale(savedLocale)
     const savedTheme = modStore.settings?.theme
-    if (savedTheme === 'dark' || savedTheme === 'light') ui.setTheme(savedTheme)
+    if (savedTheme === 'dark' || savedTheme === 'light' || savedTheme === 'cyber') ui.setTheme(savedTheme)
   })
   // 首次安装：未检测到游戏时自动弹出路径配置（主页）
   modStore.loadMeta().then(() => {

@@ -75,6 +75,14 @@
         </template>
         <!-- 社区规则库 -->
         <template v-else-if="activeSource === 'community'">
+          <div class="flex items-center gap-2 border-b border-border-base/50 px-3 py-1.5 text-[0.65rem]">
+            <span class="min-w-0 flex-1 truncate text-text-subtle">{{ rulesDbSummary }}</span>
+            <button
+              type="button"
+              class="shrink-0 rounded bg-bg-muted px-2 py-0.5 font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              @click="updateRulesDb"
+            >{{ rulesDbInfo?.installed ? '更新社区规则库' : '下载社区规则库' }}</button>
+          </div>
           <div
             v-for="(rule, index) in communityRules"
             :key="index"
@@ -87,7 +95,7 @@
             <span v-if="rule.comment" class="w-32 truncate text-[0.6rem] text-text-subtle" :title="rule.comment">{{ rule.comment }}</span>
           </div>
           <p v-if="!communityRules.length" class="p-4 text-center text-xs text-text-subtle">
-            社区规则库未安装——在「工具 → 规则库管理」中更新获取社区维护的数千条规则。
+            社区规则库未安装，点击上方「下载社区规则库」获取社区维护的数千条规则。
           </p>
         </template>
         <p v-else class="p-4 text-center text-xs text-text-subtle">该来源暂无规则（待社区规则库接入）。</p>
@@ -198,7 +206,29 @@ onMounted(() => {
   modStore.loadUserRules()
   modStore.loadCommunityRulesDb()
   modStore.loadRuleConflicts()
+  void loadRulesDbInfo()
 })
+
+const rulesDbInfo = ref(null)
+const rulesDbSummary = computed(() => {
+  const info = rulesDbInfo.value
+  if (!info) return '社区规则库状态读取中…'
+  if (!info.installed) return '社区规则库未安装'
+  const updated = info.updated_at ? new Date(info.updated_at * 1000).toLocaleDateString() : '—'
+  return `${info.entry_count} 条规则 · ${info.stale ? '已过期' : '新鲜'} · 更新于 ${updated}`
+})
+
+async function loadRulesDbInfo() {
+  rulesDbInfo.value = await modStore.rulesDbStatus()
+}
+
+async function updateRulesDb() {
+  const res = await modStore.rulesDbUpdate()
+  if (res?.ok) {
+    await loadRulesDbInfo()
+    await modStore.loadCommunityRulesDb()
+  }
+}
 
 const activeSource = ref('mod')
 const query = ref('')

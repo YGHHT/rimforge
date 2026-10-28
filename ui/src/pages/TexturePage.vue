@@ -2,7 +2,7 @@
   <div class="flex h-full w-full flex-col gap-1 overflow-auto p-1">
     <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
       <span class="text-xs font-bold">贴图优化</span>
-      <span class="text-[0.65rem] text-text-subtle">DDS 生成 / 无损压缩 / 残留清理（RimCrow 语义）</span>
+      <span class="text-[0.65rem] text-text-subtle">DDS 生成 / 无损压缩（RimCrow 语义）</span>
       <button class="ml-auto rounded bg-bg-muted px-3 py-1 text-[0.7rem] hover:bg-bg-hover" @click="loadMetrics">刷新统计</button>
     </div>
 
@@ -12,15 +12,15 @@
         <div class="text-[0.6rem] text-text-subtle">含贴图模组</div>
       </div>
       <div class="rounded-md border border-border-base bg-bg-surface p-3 text-center">
-        <div class="text-lg font-bold text-green-400">{{ metrics.optimized_mods ?? '—' }}</div>
+        <div class="text-lg font-bold text-accent-success">{{ metrics.optimized_mods ?? '—' }}</div>
         <div class="text-[0.6rem] text-text-subtle">已优化</div>
       </div>
       <div class="rounded-md border border-border-base bg-bg-surface p-3 text-center">
-        <div class="text-lg font-bold text-amber-400">{{ metrics.pending_mods ?? '—' }}</div>
+        <div class="text-lg font-bold text-accent-warn">{{ metrics.pending_mods ?? '—' }}</div>
         <div class="text-[0.6rem] text-text-subtle">待处理</div>
       </div>
       <div class="rounded-md border border-border-base bg-bg-surface p-3 text-center">
-        <div class="text-lg font-bold text-red-400">{{ metrics.failed_mods ?? '—' }}</div>
+        <div class="text-lg font-bold text-accent-danger">{{ metrics.failed_mods ?? '—' }}</div>
         <div class="text-[0.6rem] text-text-subtle">失败</div>
       </div>
     </div>
@@ -76,8 +76,8 @@ const running = ref(false)
 const lastResult = ref(null)
 
 function statusColor(status) {
-  if (status === 'optimized') return 'text-green-400'
-  if (status === 'failed') return 'text-red-400'
+  if (status === 'optimized') return 'text-accent-success'
+  if (status === 'failed') return 'text-accent-danger'
   return 'text-text-subtle'
 }
 

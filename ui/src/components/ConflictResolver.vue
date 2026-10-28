@@ -6,7 +6,7 @@
   >
     <div class="w-full max-w-lg rounded-lg border border-border-base bg-bg-surface p-4 shadow-2xl">
       <div class="mb-2 flex items-center gap-2">
-        <span class="text-sm font-bold text-amber-400">⚠ 排序冲突需要决策</span>
+        <span class="text-sm font-bold text-accent-warn">⚠ 排序冲突需要决策</span>
         <button class="ml-auto text-xs text-text-subtle hover:text-text-main" @click="dismiss">稍后处理</button>
       </div>
       <p class="mb-3 text-xs text-text-subtle">{{ detail }}</p>

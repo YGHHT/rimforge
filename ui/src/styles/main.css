@@ -1,61 +1,121 @@
 @import "tailwindcss";
 
+/* ============================================================
+   设计令牌 v2 —— 大厂风格（扁平、克制、信息优先）
+   - 中性冷色分层背景 + RimForge 橙主强调（深浅双主题默认）
+   - cyber 主题致敬 RimCrow（蓝黑底 + 赛博青）
+   - 工具类引用的都是 var()，主题切换 = 换 html 上的 class
+   ============================================================ */
 @theme {
-  --color-bg-deep: #14161a;
-  --color-bg-surface: #1e2126;
-  --color-bg-elevated: #262b31;
-  --color-bg-muted: #191c21;
-  --color-bg-inset: #0e1013;
-  --color-bg-hover: rgba(240, 233, 221, 0.05);
-  --color-bg-active: rgba(240, 233, 221, 0.1);
+  --color-bg-deep: #0e1014;
+  --color-bg-surface: #15181d;
+  --color-bg-elevated: #1b1f26;
+  --color-bg-muted: #121419;
+  --color-bg-inset: #0a0c0f;
+  --color-bg-hover: rgba(240, 244, 255, 0.055);
+  --color-bg-active: rgba(240, 244, 255, 0.09);
 
-  --color-text-main: #f0e9dd;
-  --color-text-dim: #a29c8f;
-  --color-text-subtle: #7a756b;
-  --color-text-disabled: rgba(162, 156, 143, 0.5);
+  --color-text-main: #e8eaf0;
+  --color-text-soft: rgba(232, 234, 240, 0.78);
+  --color-text-dim: #9aa1ad;
+  --color-text-subtle: #6b7280;
+  --color-text-disabled: rgba(154, 161, 173, 0.42);
 
-  --color-border-base: rgba(240, 233, 221, 0.1);
-  --color-border-strong: rgba(240, 233, 221, 0.18);
+  --color-border-base: rgba(240, 244, 255, 0.08);
+  --color-border-strong: rgba(240, 244, 255, 0.16);
 
-  --color-accent-primary: rgb(224, 139, 62);
+  --color-accent-primary: #e0893c;
   --color-on-accent-primary: #14161a;
-  --color-accent-success: rgb(127, 176, 105);
-  --color-on-accent-success: #14161a;
-  --color-accent-warn: rgb(217, 164, 65);
+  --color-accent-success: #3fb950;
+  --color-on-accent-success: #0e1014;
+  --color-accent-warn: #d29922;
   --color-on-accent-warn: #14161a;
-  --color-accent-danger: rgb(229, 72, 77);
+  --color-accent-danger: #f85149;
   --color-on-accent-danger: #14161a;
-  --color-accent-cool: rgb(91, 157, 212);
+  --color-accent-cool: #539bf5;
+  --color-on-accent-cool: #14161a;
 }
 
-/* 浅色主题：语义变量在 html.light 上覆写，工具类引用的是 var()，全站自动切换。
-   色相与深色一致（暖纸底 + 五色语义色），仅加深文字与强调色保证对比度。 */
+/* 浅色主题：与深色同一套语义变量，全站自动切换 */
 html.light {
-  --color-bg-deep: #f2f0ea;
-  --color-bg-surface: #fbfaf7;
+  --color-bg-deep: #f6f7f9;
+  --color-bg-surface: #ffffff;
   --color-bg-elevated: #ffffff;
-  --color-bg-muted: #edebe4;
-  --color-bg-inset: #e3e0d8;
-  --color-bg-hover: rgba(20, 22, 26, 0.05);
-  --color-bg-active: rgba(20, 22, 26, 0.09);
+  --color-bg-muted: #f1f3f5;
+  --color-bg-inset: #eceef1;
+  --color-bg-hover: rgba(9, 17, 28, 0.05);
+  --color-bg-active: rgba(9, 17, 28, 0.09);
 
-  --color-text-main: #26282e;
-  --color-text-dim: #5b5750;
-  --color-text-subtle: #87827a;
-  --color-text-disabled: rgba(91, 87, 80, 0.45);
+  --color-text-main: #1c1f24;
+  --color-text-soft: rgba(28, 31, 36, 0.78);
+  --color-text-dim: #57606a;
+  --color-text-subtle: #6e7781;
+  --color-text-disabled: rgba(87, 96, 106, 0.42);
 
-  --color-border-base: rgba(20, 22, 26, 0.12);
-  --color-border-strong: rgba(20, 22, 26, 0.24);
+  --color-border-base: rgba(9, 17, 28, 0.1);
+  --color-border-strong: rgba(9, 17, 28, 0.2);
 
-  --color-accent-primary: rgb(196, 116, 38);
-  --color-on-accent-primary: #14161a;
-  --color-accent-success: rgb(88, 138, 68);
-  --color-on-accent-success: #14161a;
-  --color-accent-warn: rgb(170, 124, 32);
+  --color-accent-primary: #c4711f;
+  --color-on-accent-primary: #ffffff;
+  --color-accent-success: #1a7f37;
+  --color-on-accent-success: #ffffff;
+  --color-accent-warn: #9a6700;
+  --color-on-accent-warn: #ffffff;
+  --color-accent-danger: #cf222e;
+  --color-on-accent-danger: #ffffff;
+  --color-accent-cool: #0969da;
+  --color-on-accent-cool: #ffffff;
+}
+
+/* cyber 主题（致敬 RimCrow）：深邃蓝黑 + 赛博青主强调 */
+html.cyber {
+  --color-bg-deep: #0f172a;
+  --color-bg-surface: #1e293b;
+  --color-bg-elevated: #263449;
+  --color-bg-muted: #172033;
+  --color-bg-inset: #0b1120;
+  --color-bg-hover: rgba(241, 245, 249, 0.055);
+  --color-bg-active: rgba(241, 245, 249, 0.1);
+
+  --color-text-main: #f1f5f9;
+  --color-text-soft: rgba(241, 245, 249, 0.8);
+  --color-text-dim: #94a3b8;
+  --color-text-subtle: #64748b;
+  --color-text-disabled: rgba(148, 163, 184, 0.45);
+
+  --color-border-base: rgba(241, 245, 249, 0.09);
+  --color-border-strong: rgba(241, 245, 249, 0.18);
+
+  --color-accent-primary: rgb(6, 182, 212);
+  --color-on-accent-primary: #000000;
+  --color-accent-success: rgb(16, 185, 129);
+  --color-on-accent-success: #000000;
+  --color-accent-warn: rgb(234, 179, 8);
   --color-on-accent-warn: #14161a;
-  --color-accent-danger: rgb(202, 58, 62);
-  --color-on-accent-danger: #14161a;
-  --color-accent-cool: rgb(44, 112, 175);
+  --color-accent-danger: rgb(239, 68, 68);
+  --color-on-accent-danger: #ffffff;
+  --color-accent-cool: rgb(59, 130, 246);
+  --color-on-accent-cool: #ffffff;
+}
+
+/* cyber + light：RimCrow 洗白版（少用，但保证可选） */
+html.cyber.light {
+  --color-bg-deep: #f1f5f9;
+  --color-bg-surface: #ffffff;
+  --color-bg-elevated: #ffffff;
+  --color-bg-muted: #e8edf3;
+  --color-bg-inset: #e2e8f0;
+  --color-bg-hover: rgba(15, 23, 42, 0.05);
+  --color-bg-active: rgba(15, 23, 42, 0.09);
+  --color-text-main: #0f172a;
+  --color-text-soft: rgba(15, 23, 42, 0.78);
+  --color-text-dim: #475569;
+  --color-text-subtle: #64748b;
+  --color-text-disabled: rgba(71, 85, 105, 0.42);
+  --color-border-base: rgba(15, 23, 42, 0.1);
+  --color-border-strong: rgba(15, 23, 42, 0.2);
+  --color-accent-primary: #0e7490;
+  --color-on-accent-primary: #ffffff;
 }
 
 /* Base font scale: everything is rem-based, so this single value scales the
@@ -69,6 +129,28 @@ body {
   color: var(--color-text-main);
   font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 统一交互过渡：所有可交互元素 120ms 颜色过渡，克制不花哨 */
+button,
+a,
+input,
+select,
+textarea,
+label:has(input[type="checkbox"]) {
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+/* 键盘可达性：统一的焦点环（鼠标点击不出现） */
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent-primary) 75%, transparent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent-primary) 30%, transparent);
 }
 
 /* 长列表行渲染优化：滚动到视口附近才绘制，几百行也不卡。 */
@@ -86,14 +168,34 @@ body {
   box-shadow: inset 0 -2px 0 0 var(--color-accent-primary);
 }
 
+/* 未保存更改：保存按钮呼吸脉冲（RimSort 的保存闪烁的克制版） */
+@keyframes pulse-soft {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent-primary) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-primary) 0%, transparent);
+  }
+}
+.pulse-unsaved {
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--color-border-strong);
   border-radius: 4px;
 }
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-text-subtle) 60%, transparent);
+}
 ::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-corner {
   background: transparent;
 }

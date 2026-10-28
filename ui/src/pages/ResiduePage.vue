@@ -1,63 +1,102 @@
 <template>
   <div class="flex h-full w-full flex-col gap-1 overflow-auto p-1">
-    <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
-      <span class="text-xs font-bold">残留扫描</span>
-      <span class="text-[0.65rem] text-text-subtle">孤儿目录 / 重复包名 / 共存版本（本地+工坊）</span>
-      <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" :disabled="scanning" @click="scan">
-        {{ scanning ? '扫描中…' : '开始扫描' }}
-      </button>
+    <div class="flex gap-1 rounded-md border border-border-base bg-bg-surface p-1">
+      <TabButton :active="tab === 'residue'" @click="tab = 'residue'">残留扫描</TabButton>
+      <TabButton :active="tab === 'settings'" @click="openSettings">模组设置文件</TabButton>
     </div>
 
-    <div v-for="section in sections" :key="section.key" class="rounded-md border border-border-base bg-bg-surface">
-      <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
-        <span class="text-xs font-bold" :class="section.color">{{ section.label }}</span>
-        <span class="text-[0.65rem] text-text-subtle">{{ (report[section.key] || []).length }} 项</span>
-        <label class="ml-auto flex items-center gap-1 text-[0.65rem] text-text-subtle">
-          <input type="checkbox" :checked="allChecked(section.key)" @change="toggleAll(section.key, $event.target.checked)" /> 全选
-        </label>
+    <!-- 残留扫描 -->
+    <template v-if="tab === 'residue'">
+      <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
+        <span class="text-xs font-bold">残留扫描</span>
+        <span class="text-[0.65rem] text-text-subtle">孤儿目录 / 重复包名 / 共存版本（本地+工坊）</span>
+        <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" :disabled="scanning" @click="scan">
+          {{ scanning ? '扫描中…' : '开始扫描' }}
+        </button>
       </div>
-      <div class="max-h-56 overflow-auto p-2">
-        <label
-          v-for="(item, index) in report[section.key] || []"
-          :key="index"
-          class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[0.7rem] hover:bg-bg-hover"
+
+      <div v-for="section in sections" :key="section.key" class="rounded-md border border-border-base bg-bg-surface">
+        <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
+          <span class="text-xs font-bold" :class="section.color">{{ section.label }}</span>
+          <span class="text-[0.65rem] text-text-subtle">{{ (report[section.key] || []).length }} 项</span>
+          <label class="ml-auto flex items-center gap-1 text-[0.65rem] text-text-subtle">
+            <input type="checkbox" :checked="allChecked(section.key)" @change="toggleAll(section.key, $event.target.checked)" /> 全选
+          </label>
+        </div>
+        <div class="max-h-56 overflow-auto p-2">
+          <label
+            v-for="(item, index) in report[section.key] || []"
+            :key="index"
+            class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[0.7rem] hover:bg-bg-hover"
+          >
+            <input v-model="checked" type="checkbox" :value="item.path" />
+            <span class="truncate font-mono text-text-dim">{{ item.path }}</span>
+            <span class="ml-auto shrink-0 text-text-subtle">{{ item.package_id || item.detail }}</span>
+          </label>
+          <div v-if="!(report[section.key] || []).length" class="py-3 text-center text-[0.65rem] text-text-subtle">未发现</div>
+        </div>
+      </div>
+
+      <div class="sticky bottom-0 flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
+        <span class="text-[0.7rem] text-text-subtle">已勾选 {{ checked.length }} 项</span>
+        <button
+          class="ml-auto rounded bg-accent-danger/80 px-3 py-1.5 text-[0.7rem] font-bold text-on-accent-danger hover:bg-accent-danger disabled:opacity-40"
+          :disabled="!checked.length"
+          @click="confirmDelete"
         >
-          <input v-model="checked" type="checkbox" :value="item.path" />
-          <span class="truncate font-mono text-text-dim">{{ item.path }}</span>
-          <span class="ml-auto shrink-0 text-text-subtle">{{ item.package_id || item.detail }}</span>
-        </label>
-        <div v-if="!(report[section.key] || []).length" class="py-3 text-center text-[0.65rem] text-text-subtle">未发现</div>
+          清理选中（二次确认）
+        </button>
       </div>
-    </div>
+    </template>
 
-    <div class="sticky bottom-0 flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
-      <span class="text-[0.7rem] text-text-subtle">已勾选 {{ checked.length }} 项</span>
-      <button
-        class="ml-auto rounded bg-red-500/80 px-3 py-1.5 text-[0.7rem] font-bold text-white hover:bg-red-500 disabled:opacity-40"
-        :disabled="!checked.length"
-        @click="confirmDelete"
-      >
-        清理选中（二次确认）
-      </button>
-    </div>
+    <!-- 模组设置文件 -->
+    <template v-else>
+      <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
+        <span class="text-xs font-bold">模组设置文件</span>
+        <span class="text-[0.65rem] text-text-subtle">ModSettings.xml 条目，删除前自动备份</span>
+        <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="loadSettings">刷新</button>
+      </div>
+      <div class="rounded-md border border-border-base bg-bg-surface p-2">
+        <p v-if="settingsInfo && !settingsInfo.items.length" class="p-3 text-center text-xs text-text-subtle">{{ settingsInfo.note || '没有模组设置条目。' }}</p>
+        <p v-else-if="!settingsInfo" class="p-3 text-center text-xs text-text-subtle">点击「刷新」读取 ModSettings.xml。</p>
+        <div v-else>
+          <p class="mb-2 break-all font-mono text-[0.6rem] text-text-subtle">{{ settingsInfo.path }}</p>
+          <div
+            v-for="row in settingsInfo.items"
+            :key="row.index"
+            class="mb-1 flex items-center gap-2 rounded-md border border-border-base bg-bg-muted px-2 py-1.5 text-xs"
+          >
+            <span class="min-w-0 flex-1 truncate text-text-main">{{ row.owner }}</span>
+            <span class="text-[0.6rem] text-text-subtle">{{ row.children }} 个字段</span>
+            <button type="button" class="rounded px-1 text-[0.6rem] text-accent-danger underline" @click="deleteSettings(row)">删除</button>
+          </div>
+          <p class="mt-2 text-[0.6rem] text-text-subtle">删除前自动备份为 *.rimforge-backup；删除后需重启游戏生效。</p>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup>
 import { ref } from 'vue'
 import { useModStore } from '../stores/mods'
+import { useConfirmStore } from '../stores/confirm'
 import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
+import TabButton from '../components/TabButton.vue'
 
 const modStore = useModStore()
+const confirm = useConfirmStore()
+const tab = ref('residue')
 const report = ref({})
 const scanning = ref(false)
 const checked = ref([])
+const settingsInfo = ref(null)
 
 const sections = [
-  { key: 'orphans', label: '孤儿目录', color: 'text-amber-400' },
-  { key: 'duplicates', label: '重复包名', color: 'text-orange-400' },
-  { key: 'coexisting', label: '共存版本', color: 'text-red-400' },
+  { key: 'orphans', label: '孤儿目录', color: 'text-accent-warn' },
+  { key: 'duplicates', label: '重复包名', color: 'text-accent-primary' },
+  { key: 'coexisting', label: '共存版本', color: 'text-accent-danger' },
 ]
 
 function allChecked(key) {
@@ -82,16 +121,57 @@ async function scan() {
 
 async function confirmDelete() {
   const names = checked.value.map((path) => path.split(/[\\/]/).pop()).slice(0, 6).join('、')
-  if (!window.confirm(`确认删除以下 ${checked.value.length} 项？\n${names}${checked.value.length > 6 ? '…' : ''}\n\n此操作不可撤销。`)) return
+  const ok = await confirm.ask({
+    title: `确认删除以下 ${checked.value.length} 项？`,
+    message: `${names}${checked.value.length > 6 ? '…' : ''}\n\n此操作不可撤销。`,
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  // 后端返回 removed / errors：部分成功时两者可同时存在
   const res = await call('delete_residue', checked.value, true)
-  if (res?.ok) {
-    toast.success(`已清理 ${res.removed.length} 项`)
+  const removed = res?.removed?.length || 0
+  if (removed) toast.success(`已清理 ${removed} 项`)
+  if (res?.errors?.length) toast.error(res.errors.join('；'))
+  if (res?.error) toast.error(res.error.message)
+  if (removed || res?.errors?.length) {
     await scan()
     await modStore.loadWorkspace()
-  } else if (res?.error) {
-    toast.error(res.error.message)
-    if (res.errors?.length) toast.warning(res.errors.join('；'))
   }
+}
+
+function openSettings() {
+  tab.value = 'settings'
+  if (!settingsInfo.value) void loadSettings()
+}
+
+async function loadSettings() {
+  const res = await modStore.modSettingsInfo()
+  if (res && res.ok === false) {
+    settingsInfo.value = null
+    toast.error(res.error?.message || '读取失败')
+  } else {
+    settingsInfo.value = res
+  }
+}
+
+async function deleteSettings(row) {
+  const ok = await confirm.ask({
+    title: `删除「${row.owner}」的设置条目？`,
+    message: '删除前会自动备份为 *.rimforge-backup，删除后需重启游戏生效。',
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  const res = await modStore.modSettingsDelete(row.owner)
+  if (res?.error) {
+    toast.error(res.error.message)
+    return
+  }
+  // 没有匹配时后端不改写文件（备份仍会生成），这里明确告知
+  if (res?.removed) toast.success(`已删除 ${res.removed} 条，备份在 ${res.backup}`)
+  else toast.warning('没有匹配的设置条目，文件未改动')
+  settingsInfo.value = await modStore.modSettingsInfo()
 }
 
 scan()

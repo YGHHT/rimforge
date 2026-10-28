@@ -138,9 +138,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
+import { useConfirmStore } from '../stores/confirm'
 import { toast } from '../lib/toast'
 
 const modStore = useModStore()
+const confirm = useConfirmStore()
 
 const port = ref(18971)
 const createdKey = ref('')
@@ -225,7 +227,13 @@ async function createKey() {
 }
 
 async function revoke(key) {
-  if (!window.confirm(`吊销「${key.name}」的密钥？该客户端将立即失去访问权。`)) return
+  const ok = await confirm.ask({
+    title: `吊销「${key.name}」的密钥？`,
+    message: '该客户端将立即失去访问权。',
+    confirmLabel: '吊销',
+    danger: true,
+  })
+  if (!ok) return
   await modStore.mcpRevokeKey(key.id)
 }
 

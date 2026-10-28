@@ -1,7 +1,7 @@
 <template>
   <div class="flex h-full w-full gap-1">
       <!-- 左：选中模组详情（缩略图 + 元数据） -->
-      <section class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
+      <section v-if="ui.sortCols.details" class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="border-b border-border-base px-3 py-2 text-xs font-bold text-text-dim">模组详情</div>
         <div class="flex-1 overflow-y-auto p-2 text-xs text-text-dim">
           <template v-if="selectedMod">
@@ -44,11 +44,13 @@
 
       <!-- 中：停用列表（库） -->
       <section
+        v-if="ui.sortCols.inactive"
         class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
         @dragover="onSectionDragOver"
         @drop="onSectionDrop('inactive', $event)"
       >
         <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
+          <span class="size-1.5 shrink-0 rounded-full bg-accent-cool"></span>
           <span class="text-xs font-bold text-text-dim">停用列表</span>
           <span class="rounded-md bg-bg-muted px-1.5 py-0.5 text-[0.65rem] text-text-subtle">{{ inactiveFiltered.length }} / {{ modStore.inactiveMods.length }} 项</span>
           <div class="ml-auto flex items-center gap-0.5">
@@ -67,7 +69,8 @@
             v-for="mod in inactiveFiltered"
             :key="mod.packageId"
             draggable="true"
-            class="row-cv flex cursor-pointer items-center gap-2 border-b border-border-base/50 px-3 py-1.5 text-xs"
+            class="row-cv flex cursor-pointer items-center gap-2 border-b border-l-2 border-border-base/50 px-3 py-1.5 text-xs"
+            :style="{ borderLeftColor: stripeColor(mod) }"
             :class="[
               selectedId === mod.packageId ? 'bg-accent-primary/10 text-text-main' : 'text-text-dim hover:bg-bg-hover',
               dragPid === mod.packageId ? 'opacity-40' : '',
@@ -83,7 +86,8 @@
             @dragend="endDrag"
           >
             <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
-            <span class="min-w-0 flex-1 truncate font-semibold">{{ mod.name }}</span>
+            <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
+            <span class="shrink-0 rounded bg-bg-active px-1 text-[0.6rem] font-bold text-text-subtle">{{ mod.source === 'workshop' ? '工坊' : mod.source === 'core' ? '核心' : '本地' }}</span>
             <button
               type="button"
               class="rounded px-1 text-[0.6rem] font-bold text-accent-success hover:bg-accent-success/10"
@@ -105,6 +109,7 @@
       >
         <div class="border-b border-border-base px-3 py-2">
           <div class="flex items-center gap-2">
+            <span class="size-1.5 shrink-0 rounded-full bg-accent-success"></span>
             <span class="text-xs font-bold text-text-dim">启用列表</span>
             <span class="rounded-md bg-bg-muted px-1.5 py-0.5 text-[0.65rem] text-text-subtle">{{ activeCount }} 项</span>
             <span
@@ -125,6 +130,30 @@
                 placeholder="搜索"
                 class="w-32 rounded-md border border-border-base bg-bg-inset px-2 py-1 text-xs text-text-main outline-none focus:border-accent-primary/60"
               />
+              <div class="relative">
+                <button
+                  type="button"
+                  class="rounded-md border border-border-base bg-bg-muted px-1.5 py-1 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                  title="显示/隐藏列"
+                  @click="colsOpen = !colsOpen"
+                >列</button>
+                <div v-if="colsOpen" class="fixed inset-0 z-30" @click="colsOpen = false"></div>
+                <div v-if="colsOpen" class="absolute right-0 top-7 z-40 w-32 rounded-md border border-border-strong bg-bg-elevated p-1 shadow-xl">
+                  <label
+                    v-for="col in colOptions"
+                    :key="col.id"
+                    class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-text-dim hover:bg-bg-hover"
+                  >
+                    <input
+                      type="checkbox"
+                      class="accent-accent-primary"
+                      :checked="ui.sortCols[col.id]"
+                      @change="ui.setSortCol(col.id, $event.target.checked)"
+                    />
+                    {{ col.label }}
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
           <div class="mt-1 flex flex-wrap items-center gap-0.5">
@@ -169,7 +198,8 @@
               v-for="mod in filtered"
               :key="mod.packageId"
               draggable="true"
-              class="row-cv flex cursor-pointer items-center gap-2 border-b border-border-base/50 px-3 py-1.5 text-xs"
+              class="row-cv flex cursor-pointer items-center gap-2 border-b border-l-2 border-border-base/50 px-3 py-1.5 text-xs"
+              :style="{ borderLeftColor: stripeColor(mod) }"
               :class="[
                 selectedId === mod.packageId ? 'bg-accent-primary/10 text-text-main' : 'text-text-dim hover:bg-bg-hover',
                 dragPid === mod.packageId ? 'opacity-40' : '',
@@ -187,7 +217,8 @@
             >
               <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
               <span class="w-7 text-right font-mono text-text-subtle">{{ positionOf(mod.packageId) }}</span>
-              <span class="min-w-0 flex-1 truncate font-semibold">{{ mod.name }}</span>
+              <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
+              <span class="shrink-0 rounded bg-bg-active px-1 text-[0.6rem] font-bold text-text-subtle">{{ mod.source === 'workshop' ? '工坊' : mod.source === 'core' ? '核心' : '本地' }}</span>
               <span
                 v-if="severityOf(mod)"
                 class="flex h-4 w-4 shrink-0 items-center justify-center"
@@ -205,7 +236,7 @@
       </section>
 
       <!-- 最右：侧栏（标签 + 操作按钮组） -->
-      <section class="flex w-64 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
+      <section v-if="ui.sortCols.sidebar" class="flex w-64 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="flex gap-1 border-b border-border-base p-1">
           <TabButton v-for="tab in tabs" :key="tab.id" :active="ui.sidebarTab === tab.id" @click="ui.sidebarTab = tab.id">
             {{ tab.label }}
@@ -307,7 +338,7 @@
                   type="button"
                   class="shrink-0 rounded px-1 text-[0.6rem] font-bold text-accent-cool hover:bg-bg-hover"
                   title="恢复该快照（恢复前会先备份当前状态）"
-                  @click="modStore.restoreSnapshot(snapshot.snapshot_id)"
+                  @click="confirmRestoreSnapshot(snapshot.snapshot_id)"
                 >恢复</button>
               </div>
             </div>
@@ -315,7 +346,7 @@
               type="button"
               class="mt-1 w-full rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
               @click="ui.navigate('data')"
-            >全部快照与差异 →</button>
+            >全部快照 →</button>
           </template>
         </div>
 
@@ -344,17 +375,10 @@
             <button
               type="button"
               class="rounded-md bg-accent-success px-2 py-1.5 text-xs font-bold text-on-accent-success hover:bg-accent-success/90"
+              :class="modStore.isDirty ? 'pulse-unsaved' : ''"
+              :title="modStore.isDirty ? '有未保存的更改（Ctrl+S 保存）' : '保存启用列表到 ModsConfig'"
               @click="onSave"
-            >保存</button>
-            <button
-              type="button"
-              :disabled="!modStore.isLive"
-              :title="modStore.isLive ? '启动 RimWorld' : '未检测到游戏'"
-              :class="modStore.isLive
-                ? 'col-span-2 rounded-md bg-accent-cool px-2 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-cool/90'
-                : 'col-span-2 cursor-not-allowed rounded-md bg-accent-cool/40 px-2 py-1.5 text-xs font-bold text-text-disabled'"
-              @click="modStore.launchGame()"
-            >启动游戏</button>
+            >{{ modStore.isDirty ? '保存 *' : '保存' }}</button>
           </div>
           <div class="mt-1.5 flex items-center gap-1">
             <span class="min-w-0 flex-1 text-center text-[0.6rem] text-text-subtle">保存前自动快照 · Ctrl+S</span>
@@ -387,6 +411,7 @@
 </template>
 
 <script setup>
+import { confirmRestoreSnapshot } from '../lib/snapshots'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
@@ -412,9 +437,27 @@ const dragFrom = ref(null)
 // RimSort 的 InternalMove 语义：插入线画在目标行的上半/下半，落点决定最终序号。
 const dropHint = reactive({ pid: null, list: null, where: 'before' })
 function rowTitle(mod, hint = '') {
-  const base = `${mod.name} · packageId：${mod.packageId}`
+  const alias = modStore.userData?.[mod.packageId]?.alias?.trim()
+  const base = `${alias ? `${alias}（${mod.name}）` : mod.name} · packageId：${mod.packageId}`
   return hint ? `${base} · ${hint}` : base
 }
+
+// RimSort 行语义：别名优先显示，用户颜色做左侧色条
+function aliasOf(mod) {
+  return modStore.userData?.[mod.packageId]?.alias?.trim() || mod.name
+}
+
+function stripeColor(mod) {
+  return modStore.userData?.[mod.packageId]?.color || 'transparent'
+}
+
+// 可配置列（RimCrow visibleColumns 语义）：active 恒显
+const colsOpen = ref(false)
+const colOptions = [
+  { id: 'details', label: '模组详情' },
+  { id: 'inactive', label: '停用列表' },
+  { id: 'sidebar', label: '工具侧栏' },
+]
 
 function positionOf(packageId) {
   return modStore.activeIds.indexOf(packageId) + 1

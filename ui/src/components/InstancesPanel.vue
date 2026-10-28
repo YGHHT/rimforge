@@ -74,9 +74,11 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useModStore } from '../stores/mods'
+import { useConfirmStore } from '../stores/confirm'
 import { toast } from '../lib/toast'
 
 const modStore = useModStore()
+const confirm = useConfirmStore()
 onMounted(() => modStore.loadInstances())
 
 const form = reactive({ name: '', configPath: '' })
@@ -108,7 +110,13 @@ async function clone() {
 }
 
 async function removeInstance(instance) {
-  if (!window.confirm(`删除环境「${instance.name}」？（不会删除 ModsConfig.xml 文件本身）`)) return
+  const ok = await confirm.ask({
+    title: `删除环境「${instance.name}」？`,
+    message: '不会删除 ModsConfig.xml 文件本身。',
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
   await modStore.deleteInstance(instance.id)
 }
 

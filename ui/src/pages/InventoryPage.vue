@@ -44,7 +44,7 @@
                 @dblclick="ui.locateMod(mod.packageId)"
               >
                 <div class="flex items-center gap-1.5">
-                  <p class="min-w-0 flex-1 truncate text-xs font-bold text-text-main">{{ mod.name }}</p>
+                  <p class="min-w-0 flex-1 truncate text-xs font-bold text-text-main" :title="mod.name">{{ modStore.userData?.[mod.packageId]?.alias?.trim() || mod.name }}</p>
                   <span class="rounded px-1 text-[0.6rem]" :class="sourceClass(mod.source)">{{ sourceLabel(mod.source) }}</span>
                 </div>
                 <p class="mt-0.5 truncate font-mono text-[0.6rem] text-text-subtle">{{ mod.packageId }}</p>
@@ -73,6 +73,39 @@
               class="ml-auto w-48 rounded-md border border-border-base bg-bg-inset px-2 py-1 text-xs text-text-main outline-none focus:border-accent-primary/60"
             />
           </div>
+          <div class="border-b border-border-base px-3 py-2">
+            <div class="flex items-center gap-2 text-[0.65rem]">
+              <span class="font-bold text-text-dim">SteamCMD</span>
+              <span :class="steamcmdInfo?.installed ? 'text-accent-success' : 'text-accent-warn'">
+                {{ steamcmdInfo?.installed ? `已安装：${steamcmdInfo.path}` : '未安装' }}
+              </span>
+              <button
+                type="button"
+                class="ml-auto rounded bg-accent-primary/90 px-2 py-0.5 font-bold text-on-accent-primary hover:bg-accent-primary"
+                @click="downloadSteamcmd"
+              >{{ steamcmdInfo?.installed ? '重新下载' : '下载 SteamCMD' }}</button>
+            </div>
+            <div class="mt-1.5 flex gap-1.5">
+              <input
+                v-model="steamIdsInput"
+                placeholder="工坊 ID，逗号分隔，如 818773962,2890901044"
+                class="min-w-0 flex-1 rounded-md border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+              />
+              <button
+                type="button"
+                class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                @click="downloadSteamItems"
+              >下载</button>
+              <button
+                type="button"
+                class="rounded bg-accent-cool/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-cool"
+                @click="importSteamItems"
+              >导入游戏</button>
+            </div>
+            <p class="mt-1 text-[0.6rem] leading-4 text-text-subtle">
+              匿名登录下载工坊内容，多数可用，需登录的内容不行。导入会把内容搬进游戏 Workshop 目录并重新扫描。
+            </p>
+          </div>
           <div class="flex-1 overflow-y-auto p-2">
             <p v-if="!workshopFiltered.length" class="p-4 text-center text-xs text-text-subtle">
               {{ modStore.workshopItems.length ? '没有匹配的工坊模组' : '未检测到已安装的工坊模组。' }}
@@ -96,19 +129,6 @@
                   <span>· {{ formatSize(mod.size) }}</span>
                   <span v-if="mod.updatedAt">· {{ formatDate(mod.updatedAt) }}</span>
                   <span v-if="!isActive(mod.packageId)" class="rounded bg-bg-active px-1">未启用</span>
-                </div>
-                <div class="mt-2 flex gap-1">
-                  <button
-                    type="button"
-                    class="rounded bg-bg-inset px-2 py-0.5 text-[0.6rem] font-bold text-accent-cool hover:bg-bg-hover"
-                    title="在浏览器打开 Steam 创意工坊页面"
-                    @click.stop="modStore.openExternal(mod.url)"
-                  >工坊页</button>
-                  <button
-                    type="button"
-                    class="rounded px-2 py-0.5 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-text-main"
-                    @click.stop="selectedModId = mod.packageId"
-                  >详情</button>
                 </div>
               </div>
             </div>
@@ -168,18 +188,6 @@
               <div class="mt-1.5 flex gap-1">
                 <button
                   type="button"
-                  class="rounded bg-accent-primary/90 px-2 py-0.5 text-[0.6rem] font-bold text-on-accent-primary hover:bg-accent-primary"
-                  title="用合集替换启用列表（保存后写入 ModsConfig）"
-                  @click.stop="modStore.applyCollection(collection.id)"
-                >应用</button>
-                <button
-                  type="button"
-                  class="rounded px-2 py-0.5 text-[0.6rem] font-bold text-accent-cool hover:bg-bg-hover"
-                  title="导出为 .rfcollection.json 到 data/exports"
-                  @click.stop="modStore.exportCollection(collection.id)"
-                >导出</button>
-                <button
-                  type="button"
                   class="rounded px-2 py-0.5 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-accent-danger"
                   @click.stop="modStore.deleteCollection(collection.id)"
                 >删除</button>
@@ -208,16 +216,10 @@
             </div>
           </div>
         </template>
-
-        <EmptyPanel
-          v-else
-          title="Git 清单待接入"
-          reason="把模组清单存为 Git 仓库、按提交回滚的功能将在数据层接入后开放；当前可用「本地合集」打包与导入导出。"
-        />
       </div>
 
       <!-- 右侧详情 -->
-      <aside v-if="active !== 'git'" class="flex w-80 shrink-0 flex-col border-l border-border-base">
+      <aside class="flex w-80 shrink-0 flex-col border-l border-border-base">
         <div class="border-b border-border-base px-3 py-2 text-xs font-bold text-text-dim">
           {{ active === 'collection' ? '合集详情' : '模组详情' }}
         </div>
@@ -235,7 +237,7 @@
                 <button
                   type="button"
                   class="rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
-                  @click="modStore.applyCollection(selectedCollection.id)"
+                  @click="confirmApplyCollection(selectedCollection)"
                 >应用合集</button>
                 <button
                   type="button"
@@ -346,16 +348,16 @@ import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
-import EmptyPanel from '../components/EmptyPanel.vue'
+import { useConfirmStore } from '../stores/confirm'
 
 const modStore = useModStore()
 const ui = useUiStore()
+const confirm = useConfirmStore()
 
 const tabs = [
   { id: 'matrix', label: '库存矩阵' },
   { id: 'workshop', label: '工坊浏览' },
   { id: 'collection', label: '合集' },
-  { id: 'git', label: 'Git 清单' },
 ]
 const active = ref('matrix')
 const query = ref('')
@@ -372,7 +374,7 @@ const filterChips = [
   { value: 'local', label: '本地', active: 'bg-accent-primary/15 text-accent-primary' },
   { value: 'error', label: '有错误', active: 'bg-accent-danger/15 text-accent-danger' },
   { value: 'warning', label: '有警告', active: 'bg-accent-warn/15 text-accent-warn' },
-  { value: 'duplicate', label: '重复', active: 'bg-amber-500/15 text-amber-400' },
+  { value: 'duplicate', label: '重复', active: 'bg-accent-warn/15 text-accent-warn' },
   { value: 'inactive', label: '未启用', active: 'bg-bg-active text-text-main' },
 ]
 
@@ -487,6 +489,16 @@ const collectionName = ref('')
 const collectionDesc = ref('')
 const importText = ref('')
 
+async function confirmApplyCollection(collection) {
+  const ok = await confirm.ask({
+    title: `应用合集「${collection.name}」？`,
+    message: `将用这个合集（${collection.count} 项）替换当前启用列表。修改要点「保存」后才会写入 ModsConfig。`,
+    confirmLabel: '应用',
+  })
+  if (!ok) return
+  await modStore.applyCollection(collection.id)
+}
+
 async function saveCollection() {
   const name = collectionName.value.trim()
   if (!name) {
@@ -518,6 +530,32 @@ function onImportFile(event) {
   reader.readAsText(file, 'utf-8')
   event.target.value = ''
 }
+
+// ---- SteamCMD（原工具页迁入工坊浏览）----
+const steamcmdInfo = ref(null)
+const steamIdsInput = ref('')
+
+async function loadSteamcmd() {
+  steamcmdInfo.value = await modStore.steamcmdStatus()
+}
+async function downloadSteamcmd() {
+  await modStore.steamcmdDownload()
+  await loadSteamcmd()
+}
+async function downloadSteamItems() {
+  const ids = steamIdsInput.value.split(/[ ,，;；]/).map((s) => s.trim()).filter((s) => /^\d+$/.test(s))
+  if (!ids.length) {
+    toast.warning('请填入工坊 ID（数字，逗号分隔）')
+    return
+  }
+  await modStore.steamcmdDownloadItems(ids)
+}
+async function importSteamItems() {
+  await modStore.steamcmdImport()
+}
+watch(active, (tab) => {
+  if (tab === 'workshop' && !steamcmdInfo.value) void loadSteamcmd()
+})
 
 function isActive(packageId) {
   return modStore.activeIds.includes(packageId)

@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RimForge</title>
     <script>
-      // 在应用挂载前恢复主题，避免浅色用户启动时闪一帧深色。
+      // 在应用挂载前恢复主题，避免非默认主题用户启动时闪一帧深色。
       try {
-        if (localStorage.getItem('rimforge.theme') === 'light') document.documentElement.classList.add('light')
+        var t = localStorage.getItem('rimforge.theme')
+        if (t === 'light') document.documentElement.classList.add('light')
+        else if (t === 'cyber') document.documentElement.classList.add('cyber')
       } catch (e) {
         /* ignore */
       }

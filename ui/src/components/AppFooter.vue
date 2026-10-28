@@ -1,5 +1,5 @@
 <template>
-  <footer class="m-1 flex h-7 shrink-0 items-center gap-4 rounded-md border border-border-base bg-bg-surface px-3 text-[0.65rem] text-text-dim">
+  <footer class="flex h-7 shrink-0 items-center gap-4 rounded-md border border-border-base bg-bg-surface px-3 text-[0.65rem] text-text-dim">
     <span>{{ t('footer.taskQueue') }} · {{ t('common.idle') }}</span>
     <button type="button" class="hover:text-text-main" @click="ui.navigate('sorting')">
       {{ modStore.isScanning ? t('common.scanning') : t('footer.scanReady') }}

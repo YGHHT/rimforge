@@ -52,6 +52,11 @@ export const useModStore = defineStore('mods', {
     },
     isLive: (state) => state.meta?.mode === 'real',
     isScanning: (state) => state.meta?.scan_state === 'scanning',
+    // 启用列表与上次保存/加载的顺序是否不同（驱动保存按钮脉冲提示）
+    isDirty: (state) => {
+      if (state.lastLoadedIds.length !== state.activeIds.length) return true
+      return state.lastLoadedIds.some((id, index) => id !== state.activeIds[index])
+    },
   },
   actions: {
     orderedMods(ids) {

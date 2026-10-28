@@ -1,7 +1,7 @@
 <template>
   <div class="flex h-full w-full flex-col rounded-md border border-border-base bg-bg-surface">
     <div class="flex gap-1 border-b border-border-base p-1">
-      <TabButton v-for="tab in tabs" :key="tab.id" :active="active === tab.id" @click="active = tab.id">
+      <TabButton v-for="tab in tabs" :key="tab.id" :active="active === tab.id" @click="selectTab(tab.id)">
         {{ tab.label }}
       </TabButton>
     </div>
@@ -22,29 +22,13 @@
             <span class="font-mono text-text-subtle">目录: {{ item.folder_version || '—' }}</span>
             <span
               class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
-              :class="item.status === 'mismatch' ? 'bg-amber-500/20 text-amber-400' : item.status === 'match' ? 'bg-green-500/20 text-green-400' : 'bg-bg-active text-text-subtle'"
+              :class="item.status === 'mismatch' ? 'bg-accent-warn/20 text-accent-warn' : item.status === 'match' ? 'bg-accent-success/20 text-accent-success' : 'bg-bg-active text-text-subtle'"
             >
-              {{ item.status === 'mismatch' ? '不一致' : item.status === 'match' ? '一致' : '无法比对' }}
+              {{ statusLabel(item.status) }}
             </span>
           </div>
         </div>
         <p v-if="!report" class="mt-4 text-center text-[0.7rem] text-text-subtle">点击「立即检查」比对本地版本信息</p>
-      </div>
-    </div>
-
-    <!-- 应用更新 -->
-    <div v-else-if="active === 'app'" class="flex-1 overflow-y-auto p-4">
-      <div class="mx-auto w-full max-w-2xl rounded-md border border-border-base bg-bg-muted p-3">
-        <div class="flex items-center gap-2">
-          <h4 class="text-sm font-bold text-text-main">RimForge</h4>
-          <span class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim">v{{ modStore.meta?.version || '0.1.0' }}</span>
-        </div>
-        <p class="mt-1 text-xs leading-4 text-text-subtle">检查新版本、下载与安装将在发布渠道接入后开放。</p>
-        <button
-          type="button"
-          disabled
-          class="mt-2 cursor-not-allowed rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-disabled"
-        >检查更新</button>
       </div>
     </div>
 
@@ -58,7 +42,7 @@
             {{ checking ? '检测中…' : '检查工坊更新' }}
           </button>
         </div>
-        <div v-if="workshopError" class="mb-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[0.7rem] text-amber-400">{{ workshopError }}</div>
+        <div v-if="workshopError" class="mb-2 rounded border border-amber-500/40 bg-accent-warn/10 p-2 text-[0.7rem] text-accent-warn">{{ workshopError }}</div>
         <div v-if="workshopResult" class="mb-2 text-[0.65rem] text-text-subtle">共检测 {{ workshopResult.checked }} 项，有更新 {{ workshopResult.update_count }} 项</div>
         <div class="divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
           <div v-for="item in workshopResult?.updates || []" :key="item.workshop_id" class="flex items-center gap-2 px-3 py-2 text-[0.7rem]">
@@ -72,44 +56,49 @@
       </div>
     </div>
 
-    <!-- 外部数据 -->
-    <div v-else-if="active === 'external'" class="flex-1 overflow-y-auto p-4">
+    <!-- 数据库：社区规则库状态与替代推荐 -->
+    <div v-else class="flex-1 overflow-y-auto p-4">
       <div class="mx-auto w-full max-w-2xl divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
-        <div v-for="item in externalData" :key="item.name" class="flex items-center gap-2 px-3 py-2.5">
+        <div class="flex items-center gap-2 px-3 py-2.5">
           <div class="min-w-0 flex-1">
-            <p class="truncate text-xs font-bold text-text-main">{{ item.name }}</p>
-            <p class="truncate text-[0.6rem] text-text-subtle">{{ item.desc }}</p>
+            <p class="truncate text-xs font-bold text-text-main">社区规则库</p>
+            <p class="truncate text-[0.6rem] text-text-subtle">{{ rulesDbText }}</p>
           </div>
-          <span class="rounded bg-bg-active px-1 text-[0.6rem] text-text-subtle">未接入</span>
+          <button type="button" class="shrink-0 rounded bg-bg-active px-2.5 py-1 text-[0.65rem] font-bold hover:opacity-80" @click="ui.navigate('rules')">去规则页</button>
+        </div>
+        <div class="flex items-center gap-2 px-3 py-2.5">
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-xs font-bold text-text-main">替代推荐（Use This Instead）</p>
+            <p class="truncate text-[0.6rem] text-text-subtle">{{ utiLoaded ? '已加载' : '未加载。一次性下载 RimSort 社区维护的替代推荐' }}</p>
+          </div>
+          <button
+            type="button"
+            class="shrink-0 rounded bg-bg-active px-2.5 py-1 text-[0.65rem] font-bold hover:opacity-80"
+            :disabled="utiLoading"
+            @click="loadUti"
+          >{{ utiLoading ? '加载中…' : (utiLoaded ? '重新加载' : '加载') }}</button>
         </div>
       </div>
       <p class="mx-auto mt-2 w-full max-w-2xl text-[0.65rem] leading-4 text-text-subtle">
-        社区规则库用于规则页的社区来源；接入后可在「规则」页直接加载社区规则。
+        社区规则库的下载与更新在规则页的「社区库」中进行。
       </p>
     </div>
-
-    <EmptyPanel
-      v-else
-      title="工坊数据库待接入"
-      reason="build-db 构建进度与结果展示将在数据管道接入后开放。"
-    />
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useModStore } from '../stores/mods'
+import { useUiStore } from '../stores/ui'
 import TabButton from '../components/TabButton.vue'
-import EmptyPanel from '../components/EmptyPanel.vue'
 
 const modStore = useModStore()
+const ui = useUiStore()
 
 const tabs = [
   { id: 'local', label: '本地版本' },
-  { id: 'app', label: '应用更新' },
   { id: 'workshop', label: '工坊更新' },
-  { id: 'external', label: '外部数据' },
-  { id: 'db', label: '工坊数据库' },
+  { id: 'db', label: '数据库' },
 ]
 const active = ref('local')
 const report = ref(null)
@@ -133,15 +122,47 @@ async function checkWorkshop() {
   else workshopError.value = res?.error?.message || '检测失败'
 }
 
-function formatStamp(seconds) {
-  if (!seconds) return '—'
-  return new Date(seconds * 1000).toISOString().slice(0, 16).replace('T', ' ')
+const STATUS_LABELS = {
+  match: '一致',
+  mismatch: '不一致',
+  reported_only: '仅版本号',
+  unknown: '无法比对',
 }
 
-const externalData = [
-  { name: '社区规则库', desc: '社区维护的 loadAfter / loadBefore 规则集' },
-  { name: 'steamDB', desc: '创意工坊物品与版本映射' },
-  { name: '替代表', desc: 'use-this-instead 替代关系' },
-  { name: '多人兼容表', desc: '多人环境下的兼容性标注' },
-]
+function statusLabel(status) {
+  return STATUS_LABELS[status] || '无法比对'
+}
+
+function formatStamp(seconds) {
+  if (!seconds) return '—'
+  return new Date(seconds * 1000).toLocaleString()
+}
+
+// ---- 数据库 ----
+const rulesDbInfo = ref(null)
+const utiLoaded = ref(false)
+const utiLoading = ref(false)
+
+const rulesDbText = computed(() => {
+  const info = rulesDbInfo.value
+  if (!info) return '读取中…'
+  if (!info.installed) return '未安装'
+  return `${info.entry_count} 条规则 · ${info.stale ? '已过期' : '新鲜'}`
+})
+
+async function loadRulesDbInfo() {
+  rulesDbInfo.value = await modStore.rulesDbStatus()
+}
+
+async function loadUti() {
+  utiLoading.value = true
+  const res = await modStore.externalDbUpdate('use_this_instead')
+  utiLoading.value = false
+  if (res?.ok) utiLoaded.value = true
+}
+
+function selectTab(id) {
+  active.value = id
+  if (id === 'db') void loadRulesDbInfo()
+}
 </script>

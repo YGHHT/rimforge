@@ -11,13 +11,12 @@ export const PAGES = [
   { id: 'updates', label: '更新', group: 'maintain', icon: 'refresh' },
   { id: 'supplement', label: '补全', group: 'maintain', icon: 'plug' },
   { id: 'residue', label: '残留清理', group: 'maintain', icon: 'trash' },
-  { id: 'texture', label: '贴图优化', group: 'maintain', icon: 'image' },
-  // 数据
-  { id: 'transfer', label: '传输', group: 'data', icon: 'arrows' },
-  { id: 'filesearch', label: '文件搜索', group: 'data', icon: 'search' },
-  { id: 'data', label: '数据', group: 'data', icon: 'database' },
+  // 实用
+  { id: 'texture', label: '贴图优化', group: 'utility', icon: 'image' },
+  { id: 'filesearch', label: '文件搜索', group: 'utility', icon: 'search' },
+  { id: 'transfer', label: '传输', group: 'utility', icon: 'arrows' },
   // 系统
-  { id: 'tools', label: '工具', group: 'system', icon: 'wrench' },
+  { id: 'data', label: '快照', group: 'system', icon: 'database' },
   { id: 'settings', label: '设置', group: 'system', icon: 'settings' },
   { id: 'guide', label: '引导', group: 'system', icon: 'compass' },
 ]
@@ -25,13 +24,25 @@ export const PAGES = [
 export const PAGE_GROUPS = [
   { id: 'manage', label: '管理' },
   { id: 'maintain', label: '维护' },
-  { id: 'data', label: '数据' },
+  { id: 'utility', label: '实用' },
   { id: 'system', label: '系统' },
 ]
 
 const FONT_KEY = 'rimforge.fontPx'
 const LOCALE_KEY = 'rimforge.locale'
 const THEME_KEY = 'rimforge.theme'
+const SORT_COLS_KEY = 'rimforge.sortCols'
+
+const DEFAULT_SORT_COLS = { details: true, inactive: true, active: true, sidebar: true }
+
+function loadSortCols() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SORT_COLS_KEY) || '{}')
+    return { ...DEFAULT_SORT_COLS, ...raw, active: true }
+  } catch {
+    return { ...DEFAULT_SORT_COLS }
+  }
+}
 
 function loadFontPx() {
   try {
@@ -54,7 +65,7 @@ function loadLocale() {
 function loadTheme() {
   try {
     const value = localStorage.getItem(THEME_KEY)
-    return value === 'light' ? 'light' : 'dark'
+    return value === 'light' || value === 'cyber' ? value : 'dark'
   } catch {
     return 'dark'
   }
@@ -69,6 +80,7 @@ export const useUiStore = defineStore('ui', {
     fontPx: loadFontPx(),
     locale: loadLocale(),
     theme: loadTheme(),
+    sortCols: loadSortCols(),
     paletteOpen: false,
     diffOpen: false,
     issuesOpen: false,
@@ -79,14 +91,8 @@ export const useUiStore = defineStore('ui', {
     diagnosticsTab: 'log',
   }),
   getters: {
-    navGroups: (state) => {
-      const groups = [
-        { id: 'manage', label: '管理' },
-        { id: 'maintain', label: '维护' },
-        { id: 'data', label: '数据' },
-        { id: 'system', label: '系统' },
-      ]
-      return groups
+    navGroups: () => {
+      return PAGE_GROUPS
         .map((group) => ({
           ...group,
           items: PAGES.filter((page) => page.group === group.id),
@@ -126,10 +132,21 @@ export const useUiStore = defineStore('ui', {
       }
     },
     applyTheme() {
-      document.documentElement.classList.toggle('light', this.theme === 'light')
+      const root = document.documentElement
+      root.classList.toggle('light', this.theme === 'light')
+      root.classList.toggle('cyber', this.theme === 'cyber')
+    },
+    setSortCol(key, value) {
+      if (!(key in this.sortCols) || key === 'active') return
+      this.sortCols[key] = !!value
+      try {
+        localStorage.setItem(SORT_COLS_KEY, JSON.stringify(this.sortCols))
+      } catch {
+        /* 无持久化环境时仅当前会话生效 */
+      }
     },
     setTheme(theme) {
-      if (theme !== 'dark' && theme !== 'light') return
+      if (theme !== 'dark' && theme !== 'light' && theme !== 'cyber') return
       this.theme = theme
       this.applyTheme()
       try {

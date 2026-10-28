@@ -17,5 +17,6 @@ export function dismiss(id) {
 }
 
 toast.success = (message) => toast(message, 'success')
+toast.info = (message) => toast(message, 'info')
 toast.warning = (message) => toast(message, 'warning', 4200)
 toast.error = (message) => toast(message, 'error', 5000)

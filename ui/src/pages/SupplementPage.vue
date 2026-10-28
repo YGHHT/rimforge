@@ -2,7 +2,7 @@
   <div class="flex h-full w-full flex-col gap-1 overflow-auto p-1">
     <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
       <span class="text-xs font-bold">补全</span>
-      <span class="text-[0.65rem] text-text-subtle">缺失依赖 → 来源建议（工坊/GitHub）· Use-This-Instead 待社区数据接入</span>
+      <span class="text-[0.65rem] text-text-subtle">缺失依赖 → 来源建议（工坊 / GitHub）</span>
       <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="analyze">分析</button>
     </div>
 
@@ -19,17 +19,17 @@
               <td class="text-text-subtle">{{ entry.required_by.join('、') }}</td>
               <td>
                 <a
-                  class="text-blue-400 hover:underline"
+                  class="text-accent-cool hover:underline"
                   :href="workshopSearchUrl(entry.package_id)"
                   @click.prevent="openUrl(workshopSearchUrl(entry.package_id))"
                 >Steam 工坊搜索</a>
                 <a
-                  class="ml-2 text-blue-400 hover:underline"
+                  class="ml-2 text-accent-cool hover:underline"
                   :href="githubSearchUrl(entry.package_id)"
                   @click.prevent="openUrl(githubSearchUrl(entry.package_id))"
                 >GitHub</a>
               </td>
-              <td class="text-right text-text-subtle">未安装</td>
+              <td class="text-right text-text-subtle">{{ isInstalled(entry.package_id) ? '已安装未启用' : '未安装' }}</td>
             </tr>
           </tbody>
         </table>
@@ -38,12 +38,11 @@
     </div>
 
     <div class="rounded-md border border-border-base bg-bg-surface p-3">
-      <div class="mb-2 flex items-center gap-2">
-        <span class="text-xs font-bold">Use This Instead</span>
-        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="loadUti">加载社区库</button>
+      <div class="flex items-center gap-2 text-[0.65rem] text-text-subtle">
+        <span class="text-xs font-bold text-text-dim">Use This Instead</span>
+        <span>替代推荐在「更新」页的「数据库」中加载。</span>
+        <button class="ml-auto shrink-0 rounded bg-bg-muted px-2 py-0.5 hover:bg-bg-hover" @click="ui.navigate('updates')">前往更新页</button>
       </div>
-      <div v-if="utiLoaded" class="text-[0.65rem] text-text-subtle">社区替代库已就绪——在下方「Git 来源安装」装好模组后，缺失依赖会自动尝试匹配替代推荐。</div>
-      <p v-else class="mt-1 text-[0.65rem] text-text-subtle">点击「加载社区库」获取 RimSort 社区维护的替代模组推荐（一次性下载）。</p>
     </div>
 
     <div class="rounded-md border border-border-base bg-bg-surface p-3">
@@ -66,7 +65,7 @@
       <div v-for="source in modStore.gitSources" :key="source.name" class="mt-1.5 flex items-center gap-2 rounded border border-border-base bg-bg-muted px-2 py-1 text-[0.65rem]">
         <span class="font-bold">{{ source.name }}</span>
         <span class="text-text-subtle">{{ source.kind }} · {{ source.repo }} · {{ source.resolved_tag }}</span>
-        <button class="ml-auto text-accent-danger underline" @click="modStore.gitSourceRemove(source.name, true)">卸载并删除文件</button>
+        <button class="ml-auto text-accent-danger underline" @click="removeSource(source.name)">卸载并删除文件</button>
       </div>
     </div>
   </div>
@@ -75,9 +74,13 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
+import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
+import { useConfirmStore } from '../stores/confirm'
 
 const modStore = useModStore()
+const ui = useUiStore()
+const confirm = useConfirmStore()
 const missing = ref([])
 
 async function analyze() {
@@ -85,29 +88,23 @@ async function analyze() {
   const map = new Map()
   for (const issue of issues) {
     if (issue.type !== 'missing_dependency') continue
-    const target = issue.evidence || issue.mods?.[1] || ''
-    if (!target) continue
-    const entry = map.get(target) || { package_id: target, required_by: [] }
-    for (const mod of issue.mods || []) {
-      if (mod !== target && !entry.required_by.includes(mod)) entry.required_by.push(mod)
+    // issue.mods = [依赖方, 缺失依赖1, 缺失依赖2, ...]（diagnosis.py: missing_dependency）
+    const [owner, ...deps] = issue.mods || []
+    for (const dep of deps) {
+      const entry = map.get(dep) || { package_id: dep, required_by: [] }
+      if (owner && !entry.required_by.includes(owner)) entry.required_by.push(owner)
+      map.set(dep, entry)
     }
-    map.set(target, entry)
   }
   missing.value = [...map.values()]
   if (!missing.value.length) toast.info('当前启用列表未发现缺失依赖')
 }
 
-// ---- Use This Instead + Git 来源 ----
-const utiLoaded = ref(false)
+// ---- Git 来源 ----
 const srcName = ref('')
 const srcKind = ref('github')
 const srcRepo = ref('')
 const srcUrl = ref('')
-
-async function loadUti() {
-  const res = await modStore.externalDbUpdate('use_this_instead')
-  if (res?.ok) utiLoaded.value = true
-}
 
 async function installSource() {
   if (!srcName.value.trim() || !srcRepo.value.trim()) {
@@ -122,9 +119,23 @@ async function installSource() {
   }
 }
 
+function isInstalled(packageId) {
+  return modStore.inactiveMods.some((mod) => String(mod.packageId).toLowerCase() === packageId)
+}
+
+async function removeSource(name) {
+  const ok = await confirm.ask({
+    title: `卸载来源「${name}」并删除文件？`,
+    message: '会删除该来源部署到本地 Mods 目录的模组文件，删除后无法从本页恢复。',
+    confirmLabel: '卸载',
+    danger: true,
+  })
+  if (!ok) return
+  await modStore.gitSourceRemove(name, true)
+}
+
 function workshopSearchUrl(packageId) {
-  const [author, name] = packageId.split('.')
-  return `https://steamcommunity.com/workshop/browse/?searchtext=${encodeURIComponent(name || packageId)}`
+  return `https://steamcommunity.com/workshop/browse/?searchtext=${encodeURIComponent(packageId)}`
 }
 
 function githubSearchUrl(packageId) {
@@ -134,8 +145,8 @@ function githubSearchUrl(packageId) {
 async function openUrl(url) {
   await modStore.openExternal(url)
 }
-</script>
 
 onMounted(() => {
   void modStore.gitSourceList()
 })
+</script>

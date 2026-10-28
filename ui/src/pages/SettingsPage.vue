@@ -62,25 +62,24 @@
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">主题</p>
-            <div class="flex gap-1">
+            <div class="flex gap-1.5">
               <button
+                v-for="option in themeOptions"
+                :key="option.id"
                 type="button"
-                class="rounded-md px-2.5 py-1 text-[0.65rem] font-bold"
-                :class="ui.theme === 'dark'
-                  ? 'bg-accent-primary/15 text-accent-primary'
-                  : 'bg-bg-inset text-text-dim hover:bg-bg-hover hover:text-text-main'"
-                @click="ui.setTheme('dark')"
-              >深色</button>
-              <button
-                type="button"
-                class="rounded-md px-2.5 py-1 text-[0.65rem] font-bold"
-                :class="ui.theme === 'light'
-                  ? 'bg-accent-primary/15 text-accent-primary'
-                  : 'bg-bg-inset text-text-dim hover:bg-bg-hover hover:text-text-main'"
-                @click="ui.setTheme('light')"
-              >浅色</button>
-              <span class="ml-2 self-center text-[0.65rem] text-text-subtle">实时生效，重启后保持</span>
+                class="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-[0.65rem] font-bold"
+                :class="ui.theme === option.id
+                  ? 'border-accent-primary/60 bg-accent-primary/12 text-accent-primary'
+                  : 'border-border-base bg-bg-inset text-text-dim hover:bg-bg-hover hover:text-text-main'"
+                @click="ui.setTheme(option.id)"
+              >
+                <span class="flex overflow-hidden rounded-full border border-border-base">
+                  <span v-for="color in option.colors" :key="color" class="size-2.5" :style="{ background: color }"></span>
+                </span>
+                {{ option.label }}
+              </button>
             </div>
+            <p class="mt-2 text-[0.6rem] text-text-subtle">实时生效；深色为默认，赛博主题致敬 RimCrow 配色。</p>
           </div>
           <p class="rounded-md border border-border-base bg-bg-muted p-3 text-[0.65rem] leading-4 text-text-subtle">
             界面遵循扁平实心面板风格：无装饰动画、无玻璃拟态、五色语义色板。密度调节待接入。
@@ -142,7 +141,7 @@
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="text-[0.65rem] leading-4 text-text-subtle">
-              规则由三层合并：<span class="font-bold text-text-dim">About.xml</span>（模组自带）→ <span class="font-bold text-text-dim">社区规则</span>（communityRules.json）→ <span class="font-bold text-text-dim">用户规则</span>（user_rules.json），按 RimSort 语义合并后参与排序与冲突检测。规则编辑请前往 <button type="button" class="text-accent-primary underline" @click="ui.navigate('tools')">工具 → 规则管理</button>。
+              规则由三层合并：<span class="font-bold text-text-dim">About.xml</span>（模组自带）→ <span class="font-bold text-text-dim">社区规则</span>（communityRules.json）→ <span class="font-bold text-text-dim">用户规则</span>（user_rules.json），按 RimSort 语义合并后参与排序与冲突检测。规则编辑请前往 <button type="button" class="text-accent-primary underline" @click="ui.navigate('rules')">规则页</button>。
             </p>
           </div>
         </div>
@@ -167,13 +166,22 @@
             />
             <span>
               调试模式（详细日志写入 data/logs/rimforge.log）
-              <span class="block text-[0.6rem] text-text-subtle">演示模式默认开启；诊断页「应用日志」可实时查看</span>
+              <span class="block text-[0.6rem] text-text-subtle">演示模式默认开启；诊断页日志切换到「应用」可查看</span>
             </span>
           </label>
         </div>
 
         <!-- 关于 -->
         <div v-else-if="ui.settingsTab === 'about'" class="space-y-2 text-xs">
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">应用更新</p>
+            <p class="text-[0.65rem] leading-4 text-text-subtle">检查新版本、下载与安装将在发布渠道接入后开放。</p>
+            <button
+              type="button"
+              disabled
+              class="mt-2 cursor-not-allowed rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-disabled"
+            >检查更新</button>
+          </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="text-sm font-bold text-text-main">RimForge <span class="font-mono text-[0.65rem] text-text-subtle">v{{ modStore.meta?.version || '0.1.0' }}</span></p>
             <p class="mt-1 text-[0.65rem] leading-4 text-text-subtle">RimWorld 模组管理器：排序 / 库存 / 规则 / 诊断，内置 MCP 服务供外部 AI 调用。</p>
@@ -270,5 +278,11 @@ const fontOptions = [
   { label: '标准 18', value: 18 },
   { label: '大 20', value: 20 },
   { label: '特大 22', value: 22 },
+]
+
+const themeOptions = [
+  { id: 'dark', label: '深色', colors: ['#0e1014', '#e0893c', '#3fb950'] },
+  { id: 'light', label: '浅色', colors: ['#f6f7f9', '#c4711f', '#1a7f37'] },
+  { id: 'cyber', label: '赛博', colors: ['#0f172a', '#06b6d4', '#10b981'] },
 ]
 </script>
