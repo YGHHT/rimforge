@@ -19,7 +19,8 @@ LATEST_NAME = "Latest_ModList.rml"
 META_NAME = "snapshots.json"
 
 
-@dataclass(slots=True)
+# No slots=True: _save_meta and the bridge call vars() on instances.
+@dataclass
 class Snapshot:
     """One stored snapshot of the load order."""
 
