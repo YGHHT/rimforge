@@ -96,6 +96,8 @@ class SnapshotService:
             snapshots = self._load_meta()
             snapshots.append(snapshot)
             self._save_meta(snapshots)
+        # 环形保留:30 天 + 最多 20 份,先到先淘汰最旧(docs/mcp-sort-transfer.md §7.1)
+        self.rotate()
         return snapshot
 
     def list(self, limit: int = 200) -> list[Snapshot]:
@@ -131,8 +133,12 @@ class SnapshotService:
             return _pseudo_config_from_latest(latest)
         raise RimForgeError(ErrorCode.NOT_FOUND, "no latest snapshot to compare against")
 
-    def rotate(self, keep_days: int = 30) -> int:
-        """Move today's snapshots to earlier/; drop expired ones. Returns removed count."""
+    def rotate(self, keep_days: int = 30, keep_count: int | None = 20) -> int:
+        """环形保留(docs/mcp-sort-transfer.md §7.1):超期淘汰 + 超量淘汰最旧。
+
+        双闸:超过 ``keep_days`` 天的必删;给了 ``keep_count`` 时,只保留最新
+        N 份,多出的按 created_at 从旧到新淘汰。返回删除份数。
+        """
         removed = 0
         earlier_dir = self.root / EARLIER
         earlier_dir.mkdir(parents=True, exist_ok=True)
@@ -140,15 +146,23 @@ class SnapshotService:
             snapshots = self._load_meta()
             now = datetime.now(UTC)
             kept: list[Snapshot] = []
+            dropped: list[Snapshot] = []
             for snapshot in snapshots:
                 created = datetime.fromisoformat(snapshot.created_at)
                 if (now - created).days > keep_days:
-                    target = self.root / TODAY / snapshot.file
-                    target.unlink(missing_ok=True)
-                    removed += 1
+                    dropped.append(snapshot)
                 else:
                     kept.append(snapshot)
-            self._save_meta(kept)
+            if keep_count is not None and len(kept) > keep_count:
+                kept.sort(key=lambda s: s.created_at, reverse=True)
+                dropped.extend(kept[keep_count:])
+                kept = kept[:keep_count]
+            for snapshot in dropped:
+                for sub in (TODAY, EARLIER):
+                    (self.root / sub / snapshot.file).unlink(missing_ok=True)
+                removed += 1
+            if dropped:
+                self._save_meta(kept)
         return removed
 
 

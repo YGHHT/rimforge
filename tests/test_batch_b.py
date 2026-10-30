@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from rimforge.core.errors import ErrorCode, RimForgeError
+from rimforge.core.errors import RimForgeError
 from rimforge.core.models import ModRule, RuleSource, RuleType
 from rimforge.core.rules_conflicts import detect_rule_conflicts
 from rimforge.services.error_history import ErrorHistoryStore
@@ -186,7 +186,7 @@ def test_error_history_aggregate(tmp_path: Path) -> None:
     assert store.aggregate()["events"] == 0
 
 
-# ---- write tools: add_user_rules / remove_user_rules ----
+# ---- soft constraints -> user rules (AI drafts, docs/mcp-sort-transfer.md §7.5) ----
 
 
 def _mods_config(tmp_path: Path) -> Path:
@@ -199,57 +199,49 @@ def _mods_config(tmp_path: Path) -> Path:
     return config
 
 
-def _write_registry(tmp_path: Path):
-    from rimforge.core.models import Mod, ModSource
-    from rimforge.services.load_order import LoadOrderStore
-    from rimforge.services.snapshots import SnapshotService
-    from rimforge.services.user_rules import UserRulesStore
-    from rimforge.tools.registry import ToolRegistry
-    from rimforge.tools.write import WriteContext, register_write_tools
+def test_constraints_to_rules_parses_and_flags_unknown() -> None:
+    from rimforge.core.models import Mod, ModSource, RuleType
+    from rimforge.core.plan import constraints_to_rules
 
     mods = {"author.moda": Mod(package_id="author.moda", name="A", source=ModSource.LOCAL)}
-    context = WriteContext(
-        mods=mods,
-        store=LoadOrderStore(_mods_config(tmp_path)),
-        snapshots=SnapshotService(tmp_path / "backups"),
-        rules_store=UserRulesStore(tmp_path / "user_rules.json"),
-    )
-    registry = ToolRegistry()
-    register_write_tools(registry, context)
-    return registry
-
-
-def test_add_user_rules_requires_confirm(tmp_path: Path) -> None:
-    from rimforge.tools.registry import ToolScope
-
-    registry = _write_registry(tmp_path)
-    args = {"constraints": [{"package_id": "author.moda", "loadAfter": ["brrainz.harmony"]}]}
-    with pytest.raises(RimForgeError) as excinfo:
-        registry.call("add_user_rules", args, granted_scopes=frozenset({ToolScope.READ, ToolScope.WRITE}))
-    assert excinfo.value.to_envelope().code == ErrorCode.TOOL_NEEDS_CONFIRMATION
-
-
-def test_add_and_remove_user_rules(tmp_path: Path) -> None:
-    from rimforge.tools.registry import ToolScope
-
-    scopes = frozenset({ToolScope.READ, ToolScope.WRITE})
-    registry = _write_registry(tmp_path)
-    args = {
-        "constraints": [
+    extra, unresolved = constraints_to_rules(
+        [
             {"package_id": "author.moda", "loadAfter": ["brrainz.harmony"]},
             {"package_id": "ghost.mod", "loadBefore": ["x.y"]},
         ],
-        "confirm": True,
-    }
-    result = registry.call("add_user_rules", args, granted_scopes=scopes)
-    assert result["applied"] == 2
-    assert result["rules"]["author.moda"]["loadAfter"] == ["brrainz.harmony"]
-    assert any("ghost.mod" in warning for warning in result["warnings"])
-
-    removed = registry.call(
-        "remove_user_rules",
-        {"constraints": [{"package_id": "author.moda", "loadAfter": ["brrainz.harmony"]}], "confirm": True},
-        granted_scopes=scopes,
+        mods,
     )
-    assert removed["removed"] == 1
-    assert "author.moda" not in removed["rules"]
+    assert extra["author.moda"][0].rule_type is RuleType.LOAD_AFTER
+    assert extra["ghost.mod"][0].target_id == "x.y"
+    assert "ghost.mod" in unresolved and "x.y" in unresolved
+
+
+def test_constraints_to_rules_accepts_single_string_targets() -> None:
+    from rimforge.core.models import Mod, ModSource, RuleType
+    from rimforge.core.plan import constraints_to_rules
+
+    mods = {"author.moda": Mod(package_id="author.moda", name="A", source=ModSource.LOCAL)}
+    extra, unresolved = constraints_to_rules(
+        [{"package_id": "author.moda", "loadBefore": "brrainz.harmony"}],
+        mods,
+    )
+    assert extra["author.moda"][0].rule_type is RuleType.LOAD_BEFORE
+    assert extra["author.moda"][0].target_id == "brrainz.harmony"
+    assert unresolved == ["brrainz.harmony"]  # 目标不在工作区 → 宽松标记不拒收
+
+
+def test_constraints_persist_through_user_rules_store(tmp_path: Path) -> None:
+    from rimforge.core.models import Mod, ModSource
+    from rimforge.core.plan import constraints_to_rules
+    from rimforge.services.user_rules import UserRulesStore
+
+    mods = {"author.moda": Mod(package_id="author.moda", name="A", source=ModSource.LOCAL)}
+    store = UserRulesStore(tmp_path / "user_rules.json")
+    extra, _ = constraints_to_rules(
+        [{"package_id": "author.moda", "loadAfter": ["brrainz.harmony"]}],
+        mods,
+    )
+    for owner, rule_list in extra.items():
+        for rule in rule_list:
+            store.add(owner, rule.rule_type.value, rule.target_id)
+    assert store.all()["author.moda"]["loadAfter"] == ["brrainz.harmony"]

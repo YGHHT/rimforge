@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .tools.registry import ToolScope
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY_SCRIPT = ROOT / "scripts" / "inventory" / "run_all.py"
@@ -75,6 +76,11 @@ def cmd_mcp_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _stdio_scopes(scopes: frozenset[ToolScope]) -> frozenset[ToolScope]:
+    """stdio 是独立子进程,没有 UI 可确认草稿:write scope 永不经 stdio 授出(§7.4)。"""
+    return frozenset(scopes) - {ToolScope.WRITE}
+
+
 def cmd_serve_mcp(args: argparse.Namespace) -> int:
     from .api.bridge import Bridge
     from .mcp import server as mcp_server
@@ -92,6 +98,8 @@ def cmd_serve_mcp(args: argparse.Namespace) -> int:
             print("invalid MCP key", file=sys.stderr)
             return 2
         scopes = frozenset(ToolScope(scope) for scope in record.scopes)
+    if not getattr(args, "http", False):
+        scopes = _stdio_scopes(scopes)
     if getattr(args, "http", False):
         # --key: 每个请求必须携带该密钥；无 --key: 按 KeyStore 逐请求校验
         mcp_server.run_http(

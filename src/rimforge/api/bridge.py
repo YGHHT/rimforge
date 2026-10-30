@@ -34,9 +34,9 @@ from pathlib import Path
 from typing import Any
 
 from ..core.diagnosis import diagnose_load_order
-from ..core.errors import RimForgeError
+from ..core.errors import ErrorCode, RimForgeError
 from ..core.models import EffectiveRules, Mod, ModRule, ModSource, RuleSource, RuleType
-from ..core.plan import PlanStore
+from ..core.plan import ChangePlan, PlanStore, diff_orders
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
 from ..core.sorter import build_issues_payload, sort_mods
@@ -880,6 +880,125 @@ class Bridge:
         parsed = read_mods_config(self.mods_config)
         self._set_active(parsed.active_ids)
         return {"ok": True, "safety_snapshot_id": safety.snapshot_id, "active_ids": list(self.active_ids)}
+
+    # ---- AI draft plans (docs/mcp-sort-transfer.md §7.6; UI-only actions) ----
+
+    def _audit_ui(self, tool: str) -> None:
+        """Audit a user-side plan action (same store as MCP, source=ui via tool name)."""
+        self.audit.record(tool=tool, key="ui", started=time.perf_counter(), ok=True)
+
+    def _plan_dump(self, plan: ChangePlan) -> dict[str, Any]:
+        return plan.model_dump(mode="json")
+
+    def list_plans(self, include_history: bool = False) -> dict[str, Any]:
+        """Pending AI drafts for the sorting-page banner; applied history on demand."""
+        plans = [self._plan_dump(plan) for plan in self.plans.pending()]
+        result: dict[str, Any] = {"ok": True, "plans": plans, "pending": len(plans)}
+        if include_history:
+            result["history"] = [self._plan_dump(plan) for plan in self.plans.history()]
+        return result
+
+    def get_plan(self, plan_id: str) -> dict[str, Any]:
+        """Plan detail for the confirmation overlay; opening it marks it reviewed."""
+        plan = self.plans.find(plan_id)
+        if plan is None:
+            return {
+                "ok": False,
+                "error": {"code": ErrorCode.PLAN_NOT_FOUND.value, "message": "计划不存在或已失效"},
+            }
+        self.plans.mark_reviewed(plan_id)
+        return {"ok": True, "plan": self._plan_dump(plan)}
+
+    def confirm_plan(
+        self,
+        plan_id: str,
+        current_order: list[str] | None = None,
+        confirm_overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Two-stage UI confirm (§7.6): stale gate first, apply only on overwrite ack.
+
+        Returns the bridge payload ``{applied, snapshot_id, applied_order_len}``;
+        ``snapshot_id`` is the pre-apply snapshot the success-toast undo uses.
+        """
+        if self.order_store is None or self.snapshots is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "未接入游戏,无法应用"}}
+        try:
+            plan = self.plans.get_pending(plan_id)
+        except RimForgeError as exc:
+            return {"ok": False, "error": {"code": exc.code.value, "message": exc.message}}
+
+        current = self.order_store.read()
+        saved = [pid for pid in current.active_ids if pid in self.mods]
+        working = (
+            [pid for pid in current_order if pid in self.mods]
+            if current_order is not None
+            else saved
+        )
+        manual_changes = diff_orders(plan.before, working)
+        if manual_changes and not confirm_overwrite:
+            self.plans.mark_reviewed(plan_id)
+            return {"ok": True, "stale": True, "manual_changes": len(manual_changes)}
+
+        try:
+            consumed = self.plans.consume(plan_id)
+        except RimForgeError as exc:
+            # 并发输家:计划刚被另一个确认消费掉(§7.5 实现注 ④)
+            return {"ok": False, "error": {"code": exc.code.value, "message": exc.message}}
+        try:
+            snapshot = self.snapshots.create(
+                self.mods_config, reason=f"confirm_plan:{plan_id}", source="ui"
+            )
+            self.order_store.write(consumed.after)
+        except Exception:
+            # nothing was applied; give the draft back so the user can retry
+            self.plans.restore(consumed)
+            raise
+        self.plans.complete(consumed, snapshot.snapshot_id)
+        self._audit_ui(f"confirm_plan:{plan_id}")
+        return {
+            "ok": True,
+            "applied": True,
+            "snapshot_id": snapshot.snapshot_id,
+            "applied_order_len": len(consumed.after),
+            "changes": consumed.changes,
+        }
+
+    def reject_plan(self, plan_id: str) -> dict[str, Any]:
+        """Ignore/dismiss a draft: remove from the store, audit, never touch disk."""
+        try:
+            self.plans.consume(plan_id)
+        except RimForgeError as exc:
+            return {"ok": False, "error": {"code": exc.code.value, "message": exc.message}}
+        self._audit_ui(f"reject_plan:{plan_id}")
+        return {"ok": True, "rejected": plan_id}
+
+    def adopt_plan_constraints(self, plan_id: str) -> dict[str, Any]:
+        """「采纳为规则」: persist a draft's soft constraints into user rules (§7.5)."""
+        plan = self.plans.find(plan_id)
+        if plan is None:
+            return {
+                "ok": False,
+                "error": {"code": ErrorCode.PLAN_NOT_FOUND.value, "message": "计划不存在或已失效"},
+            }
+        applied = 0
+        warnings: list[str] = []
+        for constraint in plan.constraints:
+            owner = str(constraint.get("package_id", "")).strip()
+            if not owner:
+                continue
+            for key in ("loadBefore", "loadAfter", "incompatibleWith"):
+                targets = constraint.get(key) or []
+                if isinstance(targets, str):
+                    targets = [targets]
+                for target in targets:
+                    clean = str(target).strip()
+                    if not clean:
+                        continue
+                    self.user_rules.add(owner, key, clean)
+                    applied += 1
+            if owner not in self.mods:
+                warnings.append(f"未知模组:{owner}(规则已写入,排序时不生效)")
+        return {"ok": True, "applied": applied, "warnings": warnings}
 
     def import_order(self, text: str) -> dict[str, Any]:
         """Parse a pasted order. Accepts JSON, numbered CSV lines or plain packageIds."""
