@@ -354,6 +354,23 @@ export const useModStore = defineStore('mods', {
       if (res?.settings) this.settings = res.settings
       return res
     },
+    async setDebugMode(enabled) {
+      const res = await call('set_debug_mode', enabled)
+      if (res?.ok) {
+        await this.loadSettings()
+        await this.loadWorkspace()
+        await this.loadInstances()
+        await this.loadLogs()
+        await this.loadIssues()
+        toast.success(enabled ? '已进入调试模式：所有内容运行在调试状态' : '已退出调试模式，已恢复原环境')
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async openDebugFolder() {
+      const res = await call('open_debug_folder')
+      if (res?.error) toast.error(res.error.message)
+      return res
+    },
     async loadUserRules() {
       const res = await call('get_user_rules')
       if (res?.items) this.userRules = res.items

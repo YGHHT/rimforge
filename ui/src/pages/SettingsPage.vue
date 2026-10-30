@@ -94,7 +94,11 @@
               <span
                 class="rounded px-1.5 py-0.5 text-[0.6rem]"
                 :class="modStore.isLive ? 'bg-accent-success/15 text-accent-success' : 'bg-accent-warn/15 text-accent-warn'"
-              >{{ modStore.isLive ? '已接入真实数据' : '演示模式' }}</span>
+              >{{ modStore.isLive ? '已接入真实数据' : '未检测到游戏' }}</span>
+              <span
+                v-if="modStore.settings?.debug"
+                class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] text-accent-warn"
+              >调试模式</span>
               <span v-if="pathsInfo.found" class="text-[0.6rem] text-text-subtle">
                 已扫描 {{ pathsInfo.mods_scanned }} 个模组<span v-if="pathsInfo.broken">，{{ pathsInfo.broken }} 个无法解析</span>
               </span>
@@ -157,18 +161,27 @@
             <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">数据目录</p>
             <p class="break-all font-mono text-[0.65rem] text-text-dim">data/（ModsConfig.xml、快照、MCP 密钥）</p>
           </div>
-          <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
-            <input
-              type="checkbox"
-              class="accent-accent-primary"
-              :checked="!!modStore.settings?.debug"
-              @change="modStore.saveSetting('debug', $event.target.checked)"
-            />
-            <span>
-              调试模式（详细日志写入 data/logs/rimforge.log）
-              <span class="block text-[0.6rem] text-text-subtle">演示模式默认开启；诊断页日志切换到「应用」可查看</span>
-            </span>
-          </label>
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <div class="flex items-center gap-2">
+              <input
+                type="checkbox"
+                class="accent-accent-primary"
+                :checked="!!modStore.settings?.debug"
+                @change="modStore.setDebugMode($event.target.checked)"
+              />
+              <span class="font-bold text-text-dim">调试模式</span>
+              <span class="rounded px-1 text-[0.6rem]" :class="modStore.settings?.debug ? 'bg-accent-warn/15 text-accent-warn' : 'bg-bg-active text-text-subtle'">{{ modStore.settings?.debug ? '调试状态运行中' : '未开启' }}</span>
+              <button
+                type="button"
+                class="ml-auto rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                @click="modStore.openDebugFolder()"
+              >打开调试文件夹</button>
+            </div>
+            <p class="mt-1.5 text-[0.6rem] leading-4 text-text-subtle">
+              正常运行之上叠加所有调试内容，实时生效：真实游戏接入、模组、排序、MCP 一切照常，额外并入外部调试日志与详细日志（data/logs/rimforge.log）；关闭后仅移除调试内容。
+              把 Player.log 等日志文件放进 <span class="font-mono">data/debug/</span> 文件夹即可导入，诊断页 → 日志直接查看；不注入任何演示日志，没有文件就是空状态。
+            </p>
+          </div>
         </div>
 
         <!-- 关于 -->

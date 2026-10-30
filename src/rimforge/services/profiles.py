@@ -90,7 +90,7 @@ class InstanceStore:
 
     def remove(self, instance_id: str) -> bool:
         instances = self._load()
-        # 演示环境（data/ModsConfig.xml）不允许删除，始终保留可切换
+        # 调试环境（data/ModsConfig.xml）不允许删除，始终保留可切换
         for item in instances:
             if item.id == instance_id and (
                 item.config_path.lower().endswith("data/modsconfig.xml")

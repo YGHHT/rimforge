@@ -5,9 +5,13 @@
       <AppIcon :name="activeIcon" :size="15" class="text-accent-primary" />
       <h1 class="truncate text-sm font-bold">{{ t(`nav.${ui.activePage}`) }}</h1>
       <span
-        v-if="!modStore.isLive"
+        v-if="modStore.settings?.debug"
         class="shrink-0 rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-warn"
-      >{{ t('common.demo') }}</span>
+      >{{ t('common.debug') }}</span>
+      <span
+        v-else-if="!modStore.isLive"
+        class="shrink-0 rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-warn"
+      >{{ t('common.noGame') }}</span>
     </div>
 
     <div class="flex-1"></div>

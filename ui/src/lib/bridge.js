@@ -24,6 +24,6 @@ async function ready() {
 export async function call(method, ...args) {
   await ready()
   const api = BRIDGE()
-  if (!api) return { demo: true, ok: false }
+  if (!api) return { debug: true, ok: false }
   return api[method](...args)
 }

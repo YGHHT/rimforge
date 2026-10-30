@@ -3,7 +3,13 @@
 Every method is thin: it delegates to the tool layer / services and returns
 plain JSON-serializable dicts. When a real RimWorld installation is detected
 the bridge serves live data (real ModsConfig.xml, scanned mods, Player.log);
-otherwise it falls back to built-in demo data so the UI still works.
+otherwise it serves an empty state and every diagnostic runs on real rules
+against that data.
+
+Debug mode (``debug`` setting or ``RIMFORGE_DEBUG=1``) never changes that
+data: it only overlays debug content on top — logs dropped into
+``data/debug/``, the builtin sample when no logs exist, and verbose logging.
+See docs/debug-mode.md for the rules.
 
 The live registry for MCP shares the same state: context objects hold the
 same ``mods`` dict / ``active_ids`` list the bridge mutates, so MCP tools and
@@ -121,17 +127,20 @@ def _read_log(path: Path, cap: int = LOG_READ_CAP) -> str:
         return ""
 
 
-def _demo_mods() -> tuple[dict[str, dict[str, Any]], list[str]]:
+def _debug_forced() -> bool:
+    """RIMFORGE_DEBUG=1 forces debug mode on at startup (developer convenience)."""
+    return os.environ.get("RIMFORGE_DEBUG", "").strip().lower() in ("1", "true", "yes")
+
+
+def _empty_dataset() -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Empty dataset when no real game install is detected."""
     return {}, []
 
 
-DEMO_LOG = """Config error in Verse.ThingDef: unidentified def
-XML error: malformed element at Mods/SomeMod/Defs/Things.xml line 42
-Could not resolve cross-reference: Verse.ThingDef with name sample_gun
-Exception filling window: System.NullReferenceException at VersePawn
-[fluffy.modmanager] warning: duplicate package id detected
-"""
+EMPTY_MODS_CONFIG_XML = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<ModsConfigData><version>1.6</version><activeMods></activeMods></ModsConfigData>'
+)
 
 
 class Bridge:
@@ -156,6 +165,7 @@ class Bridge:
         self.steamcmd = SteamCmdService(self.root / "data")
         self._log_tails: dict[str, LogTail] = {}
         self.log_paths: dict[str, Path] = {}
+        self._debug_log_names: set[str] = set()
         self.mcp_server: Any = None
         self.mcp_thread: Any = None
         self.mcp_port = 18971
@@ -190,26 +200,29 @@ class Bridge:
                 self.log_files = {}
             self.scan_state = "scanning"
         else:
-            self.mode = "demo"
+            self.mode = "debug"
             self.paths = None
-            # 演示模式：调试日志默认全开，日志类信息全部就位，便于排查与展示
-            from ..core.log_setup import setup_logging as _setup_logging
+            # 调试模式：所有内容运行在调试状态（外部 data/debug/ 日志 + 详细日志）；
+            # 关闭调试时保持干净的调试环境空状态。诊断始终按真实规则运行。
+            debug_on = _debug_forced() or bool(self.get_setting("debug"))
+            if debug_on:
+                from ..core.log_setup import setup_logging as _setup_logging
 
-            _setup_logging(self.root / "data", debug=True)
+                _setup_logging(self.root / "data", debug=True)
             self.mods_config = self.root / "data" / "ModsConfig.xml"
             self.mods_config.parent.mkdir(parents=True, exist_ok=True)
             if not self.mods_config.exists():
-                self.mods_config.write_text(
-                    '<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData><version>1.6</version>'
-                    "<activeMods></activeMods></ModsConfigData>",
-                    encoding="utf-8",
-                )
+                self.mods_config.write_text(EMPTY_MODS_CONFIG_XML, encoding="utf-8")
             self.order_store = LoadOrderStore(self.mods_config)
             self.snapshots = SnapshotService(self.root / "data" / "backups")
-            self.mods, initial = _demo_mods()
+            self.mods, initial = _empty_dataset()
             self.active_ids = list(initial)
-            self.log_files = {"Player.log（演示）": DEMO_LOG}
-            self.log_paths = {"Player.log（演示）": self.root / "data" / "logs" / "Player.log（演示）"}
+            if debug_on:
+                self.log_files, self.log_paths = self._debug_log_entries()
+                self._debug_log_names = set(self.log_files)
+            else:
+                self.log_files = {}
+                self.log_paths = {}
 
         # Live state shared with the MCP tool layer: contexts must hold these
         # exact objects, so mutations stay visible to both UI and MCP.
@@ -217,22 +230,24 @@ class Bridge:
             pid: _to_domain_mod(raw) for pid, raw in self.mods.items()
         }
         self.plans = PlanStore()
-        # 始终确保演示环境存在（data/ModsConfig.xml），可随时切换回空状态测试
-        demo_config = self.root / "data" / "ModsConfig.xml"
-        demo_config.parent.mkdir(parents=True, exist_ok=True)
-        if not demo_config.exists():
-            demo_config.write_text(
-                '<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData><version>1.6</version>'
-                "<activeMods></activeMods></ModsConfigData>",
-                encoding="utf-8",
-            )
-        if self.mode == "demo" and self.get_setting("debug") is None:
+        # 始终确保调试环境存在（data/ModsConfig.xml），可随时切换回空状态测试
+        debug_config = self.root / "data" / "ModsConfig.xml"
+        debug_config.parent.mkdir(parents=True, exist_ok=True)
+        if not debug_config.exists():
+            debug_config.write_text(EMPTY_MODS_CONFIG_XML, encoding="utf-8")
+        if _debug_forced() and self.get_setting("debug") is None:
             self.save_settings({"debug": True})
-        self.instances.ensure_default("演示环境", demo_config)
+        self.instances.ensure_default("调试环境", debug_config)
         default_instance = self.instances.ensure_default(
-            "默认环境" if self.mode == "real" else "演示环境", self.mods_config
+            "默认环境" if self.mode == "real" else "调试环境", self.mods_config
         )
         self.active_instance_id = str(self.get_setting("active_instance", default_instance.id))
+        if self.get_setting("debug"):
+            # 调试模式持久化：重启后仍在正常运行之上叠加所有调试内容
+            from ..core.log_setup import set_debug as _set_debug
+
+            _set_debug(True)
+            self._attach_debug_logs()
         if self.mode == "real":
             if self.get_setting("auto_scan", True):
                 threading.Thread(target=self._background_scan, name="rimforge-scan", daemon=True).start()
@@ -300,6 +315,71 @@ class Bridge:
 
             set_debug(bool(payload["debug"]))
         return {"ok": True, "settings": data}
+
+    # ---- debug mode（调试模式） ----
+    #
+    # 规则（docs/debug-mode.md）：调试模式 = 正常运行 + 所有调试内容。
+    # 真实游戏接入、模组、排序、MCP 一切照常；唯一区别是额外叠加调试内容
+    # （外部日志、内置样本、详细日志）。开关实时生效，无需重启。
+
+    def _debug_dir(self) -> Path:
+        return self.root / "data" / "debug"
+
+    def _debug_log_entries(self) -> tuple[dict[str, str], dict[str, Path]]:
+        """外部调试日志：data/debug/ 下的 .log/.txt，按文件名显示。
+
+        不注入任何内置/演示日志：没有外部文件就是没有日志，诊断页显示空状态。
+        """
+        folder = self._debug_dir()
+        files: dict[str, str] = {}
+        paths: dict[str, Path] = {}
+        if folder.is_dir():
+            for item in sorted(folder.iterdir()):
+                if item.is_file() and item.suffix.lower() in (".log", ".txt"):
+                    text = _read_log(item)
+                    if text:
+                        files[item.name] = text
+                        paths[item.name] = item
+        return files, paths
+
+    def _attach_debug_logs(self) -> None:
+        """并入外部调试日志（仅 data/debug/ 文件夹里的真实文件）。"""
+        files, paths = self._debug_log_entries()
+        with self.lock:
+            self._debug_log_names = set(files)
+            self.log_files.update(files)
+            self.log_paths.update(paths)
+
+    def _detach_debug_logs(self) -> None:
+        """移除调试日志，只留真实日志。"""
+        with self.lock:
+            for name in self._debug_log_names:
+                self.log_files.pop(name, None)
+                self.log_paths.pop(name, None)
+            self._debug_log_names = set()
+
+    def set_debug_mode(self, enabled: bool) -> dict[str, Any]:
+        """切换调试模式：正常运行之上叠加所有调试内容（实时生效，无需重启）。
+
+        开启不脱离真实游戏、不切换环境、不清空模组；关闭后仅移除调试内容。
+        """
+        enabled = bool(enabled)
+        self.save_settings({"debug": enabled})
+        if enabled:
+            self._attach_debug_logs()
+        else:
+            self._detach_debug_logs()
+        return {"ok": True, "mode": self.mode, "debug": enabled}
+
+    def open_debug_folder(self) -> dict[str, Any]:
+        """打开调试文件夹：外部日志放这里，调试模式下诊断页直接可查。"""
+        folder = self._debug_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(folder))
+        except OSError as exc:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
+        return {"ok": True, "path": str(folder)}
 
     # ---- user rules ----
 
@@ -449,13 +529,15 @@ class Bridge:
             self.mods_config.parent.mkdir(parents=True, exist_ok=True)
             write_mods_config(self.mods_config, [], version="")
         self.order_store = LoadOrderStore(self.mods_config)
+        # 诊断页只吃真实日志：游戏还没跑过就没有 Player.log，保持空即可
         self.log_files = {}
         for name in ("Player.log", "Player-prev.log"):
             text = _read_log(paths.log_dir / name)
             if text:
                 self.log_files[name] = text
-        if not self.log_files:
-            self.log_files = {"Player.log（演示）": DEMO_LOG}
+        # 调试模式开启时，重新并入调试日志
+        if self.get_setting("debug"):
+            self._attach_debug_logs()
         self.rescan()
         instance = self.instances.ensure_default("默认环境", self.mods_config)
         known_ids = {item.id for item in self.instances.list()}
@@ -475,7 +557,10 @@ class Bridge:
         """
         if self.paths is None:
             with self.lock:
-                self.mods, initial = _demo_mods()
+                empty, initial = _empty_dataset()
+                # 原地清空：MCP context 持有同一 dict/list 引用，不能重新绑定
+                self.mods.clear()
+                self.mods.update(empty)
                 self.broken_mods = []
                 self._refresh_domain_mods()
                 self._set_active(list(initial))
@@ -878,7 +963,7 @@ class Bridge:
         if instance is None:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": "环境不存在"}}
         config = Path(instance.config_path)
-        # 演示环境的 xml 在安装目录 data/ 下，始终确保存在
+        # 调试环境的 xml 在安装目录 data/ 下，始终确保存在
         if not config.exists():
             try:
                 config.parent.mkdir(parents=True, exist_ok=True)
@@ -891,14 +976,25 @@ class Bridge:
                 return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"ModsConfig.xml 不存在: {instance.config_path}"}}
         self.mods_config = config
         self.order_store = LoadOrderStore(config)
-        # 切换后重新检测路径可用性，更新 mode
+        # 切换后重新检测路径可用性，更新 mode（mode 只反映游戏接入状态）
         detected = detect_game_paths(self.get_setting("paths") or None)
         if detected and detected.usable:
             self.paths = detected
             self.mode = "real"
-        elif str(config).lower().endswith("data\\modsconfig.xml") or str(config).lower().endswith("data/modsconfig.xml"):
-            self.mode = "demo"
+            self.log_files = {}
+            for name in ("Player.log", "Player-prev.log"):
+                text = _read_log(detected.log_dir / name)
+                if text:
+                    self.log_files[name] = text
+        else:
+            # 游戏未接入：空状态运行（调试环境的空 ModsConfig 也可用于空状态测试）
             self.paths = None
+            self.mode = "debug"
+            self.log_files = {}
+            self.log_paths = {}
+        # 调试模式开启时，日志刷新后重新并入调试内容
+        if self.get_setting("debug"):
+            self._attach_debug_logs()
         self.save_settings({"active_instance": instance.id})
         self.rescan()
         return {"ok": True, "instance": instance.to_public()}
@@ -1104,7 +1200,7 @@ class Bridge:
     def optimize_textures(self, package_id: str) -> dict[str, Any]:
         base = self._mod_dir(package_id)
         if base is None:
-            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录（演示数据不可优化）"}}
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录，无法优化"}}
         try:
             from PIL import Image
         except ImportError:
@@ -1212,7 +1308,7 @@ class Bridge:
     def export_mod_zip(self, package_id: str) -> dict[str, Any]:
         base = self._mod_dir(package_id)
         if base is None:
-            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录（演示数据不可导出）"}}
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录，无法导出"}}
         export_dir = self.root / "data" / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)
         target = export_dir / f"{package_id.replace('/', '_')}.zip"

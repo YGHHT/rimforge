@@ -10,7 +10,7 @@
     <div class="px-2">
       <button
         type="button"
-        :title="modStore.isLive ? t('header.envTooltipLive') : t('header.envTooltipDemo')"
+        :title="modStore.isLive ? t('header.envTooltipLive') : t('header.envTooltipDebug')"
         class="flex w-full items-center gap-1.5 rounded-md border border-border-base bg-bg-muted px-2 py-1.5 text-xs text-text-dim hover:bg-bg-hover hover:text-text-main"
         @click="openEnv"
       >

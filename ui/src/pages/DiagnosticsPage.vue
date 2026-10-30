@@ -33,7 +33,7 @@
             {{ file.name }}
             <span class="float-right text-[0.6rem] text-text-subtle">{{ formatSize(file.size_chars) }}</span>
           </button>
-          <p v-if="!modStore.logFiles.length" class="p-2 text-[0.65rem] text-text-subtle">暂无日志</p>
+          <p v-if="!modStore.logFiles.length" class="p-2 text-[0.65rem] text-text-subtle">{{ modStore.settings?.debug ? '暂无日志：可将 .log/.txt 放入 data/debug/ 导入' : '暂无日志' }}</p>
         </div>
       </div>
       <div class="flex min-w-0 flex-1 flex-col">

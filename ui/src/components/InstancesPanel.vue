@@ -3,10 +3,10 @@
     <div class="flex items-center gap-2">
       <span class="text-[0.65rem] font-bold text-text-subtle">环境（多个 ModsConfig.xml 配置）</span>
       <span class="rounded-md bg-bg-muted px-1.5 py-0.5 text-[0.6rem] text-text-subtle">{{ modStore.instances.length }} 个</span>
-      <span v-if="!modStore.isLive" class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] text-accent-warn">演示模式（未检测到游戏）</span>
+      <span v-if="modStore.settings?.debug || !modStore.isLive" class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] text-accent-warn">{{ modStore.settings?.debug ? '调试模式' : '未检测到游戏' }}</span>
     </div>
     <p class="rounded-md border border-dashed border-border-base px-2 py-1.5 text-[0.65rem] leading-4 text-text-subtle">
-      一个环境对应一个 ModsConfig.xml。演示环境的 XML 固定在安装目录 <span class="font-mono">data/ModsConfig.xml</span>，可随时切换回空状态测试；其他环境指向游戏配置目录。切换后自动重扫并刷新排序页。
+      一个环境对应一个 ModsConfig.xml。调试环境的 XML 固定在安装目录 <span class="font-mono">data/ModsConfig.xml</span>，可随时切换回空状态测试；其他环境指向游戏配置目录。切换后自动重扫并刷新排序页。
     </p>
 
     <div class="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-2">
@@ -18,7 +18,7 @@
       >
         <div class="flex items-center gap-2">
           <h4 class="min-w-0 flex-1 truncate text-sm font-bold text-text-main">{{ instance.name }}</h4>
-          <span v-if="instance.config_path.toLowerCase().includes('data/modsconfig.xml') || instance.config_path.toLowerCase().includes('data\\modsconfig.xml')" class="rounded bg-bg-muted px-1 text-[0.6rem] text-text-subtle">演示</span>
+          <span v-if="instance.config_path.toLowerCase().includes('data/modsconfig.xml') || instance.config_path.toLowerCase().includes('data\\modsconfig.xml')" class="rounded bg-bg-muted px-1 text-[0.6rem] text-text-subtle">调试环境</span>
           <span v-if="instance.id === modStore.activeInstanceId" class="rounded bg-accent-primary/15 px-1 text-[0.6rem] font-bold text-accent-primary">使用中</span>
         </div>
         <dl class="mt-2 space-y-1 text-xs text-text-subtle">

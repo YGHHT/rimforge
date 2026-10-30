@@ -51,7 +51,7 @@ class GamePaths:
 def _default_config_path() -> Path:
     """Default to install data/ when user leaves ModsConfig.xml empty."""
     # 便携模式：仅打包 exe 使用安装目录旁的 data/ModsConfig.xml（免安装语义）；
-    # 开发/测试环境回落到标准 LocalLow 路径，避免命中仓库自带的演示数据。
+    # 开发/测试环境回落到标准 LocalLow 路径，避免命中仓库自带的测试数据。
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).resolve().parent
         return base / "data" / "ModsConfig.xml"

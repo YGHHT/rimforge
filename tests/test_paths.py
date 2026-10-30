@@ -46,7 +46,7 @@ def test_apply_paths_switches_to_real_mode(tmp_path, monkeypatch) -> None:
     real_detect = bridge_mod.detect_game_paths
 
     def fake_detect(overrides=None):
-        # 初始化时强制演示模式，避免读取本机真实安装
+        # 初始化时强制进入调试模式，避免读取本机真实安装
         return real_detect(overrides) if overrides else None
 
     monkeypatch.setattr(bridge_mod, "detect_game_paths", fake_detect)
@@ -62,7 +62,7 @@ def test_apply_paths_switches_to_real_mode(tmp_path, monkeypatch) -> None:
     )
 
     bridge = bridge_mod.Bridge(data_root=tmp_path / "appdata")
-    assert bridge.mode == "demo"
+    assert bridge.mode == "debug"
 
     result = bridge.apply_paths({"config_path": str(config), "game_dir": str(game)})
     assert result["ok"], result
