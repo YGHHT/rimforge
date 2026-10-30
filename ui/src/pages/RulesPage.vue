@@ -59,17 +59,40 @@
           <div
             v-for="rule in modStore.userRules"
             :key="`${rule.owner}-${rule.type}-${rule.target}`"
-            class="flex w-full items-center gap-2 border-b border-border-base/50 px-3 py-1.5 text-xs text-text-dim"
+            class="w-full border-b border-border-base/50 px-3 py-1.5 text-xs text-text-dim"
           >
-            <span class="rounded px-1 text-[0.6rem]" :class="typeClass(rule.type)">{{ rule.type }}</span>
-            <span class="min-w-0 flex-1 truncate">{{ rule.owner }}</span>
-            <span class="text-text-subtle">→</span>
-            <span class="min-w-0 flex-1 truncate font-mono text-[0.65rem]">{{ rule.target }}</span>
-            <button
-              type="button"
-              class="text-[0.6rem] text-accent-danger underline"
-              @click="modStore.removeUserRule(rule.owner, rule.type, rule.target)"
-            >删除</button>
+            <div class="flex items-center gap-2">
+              <span class="rounded px-1 text-[0.6rem]" :class="typeClass(rule.type)">{{ rule.type }}</span>
+              <span class="min-w-0 flex-1 truncate">{{ rule.owner }}</span>
+              <span class="text-text-subtle">→</span>
+              <span class="min-w-0 flex-1 truncate font-mono text-[0.65rem]">{{ rule.target }}</span>
+              <span
+                v-if="rule.origin === 'ai_draft'"
+                class="shrink-0 rounded bg-accent-primary/20 px-1 text-[0.6rem] font-bold text-accent-primary"
+                title="来自 AI 草稿「采纳为规则」,可删除"
+              >AI</span>
+              <button
+                type="button"
+                class="shrink-0 text-[0.6rem] text-accent-cool underline"
+                @click="startEdit(rule)"
+              >编辑</button>
+              <button
+                type="button"
+                class="shrink-0 text-[0.6rem] text-accent-danger underline"
+                @click="modStore.removeUserRule(rule.owner, rule.type, rule.target)"
+              >删除</button>
+            </div>
+            <p v-if="rule.reason" class="mt-0.5 truncate text-[0.6rem] text-text-subtle" :title="rule.reason">理由:{{ rule.reason }}</p>
+            <div v-if="editing && editKey === `${rule.owner}|${rule.type}|${rule.target}`" class="mt-1 flex gap-1">
+              <input
+                v-model="editComment"
+                placeholder="备注/comment(可选)"
+                class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.65rem]"
+                @keydown.enter="saveEdit(rule)"
+              />
+              <button type="button" class="rounded bg-bg-active px-2 text-[0.65rem] font-bold hover:opacity-80" @click="saveEdit(rule)">保存备注</button>
+              <button type="button" class="rounded bg-bg-muted px-2 text-[0.65rem]" @click="editing = false">取消</button>
+            </div>
           </div>
           <p v-if="!modStore.userRules.length" class="p-4 text-center text-xs text-text-subtle">还没有用户规则，在右侧添加。</p>
         </template>
@@ -150,6 +173,15 @@
               list="mod-pids"
               placeholder="如 brrainz.harmony"
               class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+            />
+          </div>
+          <div>
+            <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">备注 / comment(可选,规则页可见)</p>
+            <input
+              v-model="form.comment"
+              type="text"
+              placeholder="为什么加这条规则"
+              class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
             />
           </div>
           <button
@@ -233,7 +265,24 @@ async function updateRulesDb() {
 const activeSource = ref('mod')
 const query = ref('')
 const selectedIndex = ref(null)
-const form = reactive({ owner: '', type: 'loadAfter', target: '' })
+const form = reactive({ owner: '', type: 'loadAfter', target: '', comment: '' })
+const editing = ref(false)
+const editKey = ref('')
+const editComment = ref('')
+
+function startEdit(rule) {
+  editKey.value = `${rule.owner}|${rule.type}|${rule.target}`
+  editComment.value = rule.comment || ''
+  editing.value = true
+}
+
+async function saveEdit(rule) {
+  const res = await modStore.setUserRuleMeta(rule.owner, rule.type, rule.target, editComment.value)
+  if (res?.ok) {
+    editing.value = false
+    toast.success('备注已保存')
+  }
+}
 
 const sources = computed(() => [
   { id: 'mod', label: '模组自带', count: rules.value.length },
@@ -289,10 +338,11 @@ async function addRule() {
     toast.warning('所属模组和目标都不能为空')
     return
   }
-  const res = await modStore.addUserRule(form.owner, form.type, form.target)
+  const res = await modStore.addUserRule(form.owner, form.type, form.target, form.comment)
   if (res?.ok) {
     form.owner = ''
     form.target = ''
+    form.comment = ''
   }
 }
 

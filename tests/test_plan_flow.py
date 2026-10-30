@@ -401,3 +401,78 @@ def test_sorter_tier_zero_and_strategies() -> None:
     broken = sort_mods(mods, rules)
     assert broken.warnings, "cycle should be broken and reported"
     assert "->" in broken.warnings[0].to_issue().evidence
+
+
+def test_user_rule_meta_and_origin(tmp_path: Path) -> None:
+    """J 批:origin/reason 可追溯;采纳写 ai_draft;remove 清 meta;comment 编辑保留 origin。"""
+    from rimforge.services.user_rules import UserRulesStore
+
+    store = UserRulesStore(tmp_path / "user_rules.json")
+    store.add("a.b", "incompatibleWith", "c.d")
+    store.set_meta("a.b", "incompatibleWith", "c.d", {"origin": "ai_draft", "reason": "CE 冲突"})
+    assert store.get_meta("a.b", "incompatibleWith", "c.d")["origin"] == "ai_draft"
+
+    # 编辑器一期:改 comment 不动 origin/reason
+    existing = store.get_meta("a.b", "incompatibleWith", "c.d")
+    store.set_meta("a.b", "incompatibleWith", "c.d", {**existing, "comment": "CE 用户备注"})
+    meta = store.get_meta("a.b", "incompatibleWith", "c.d")
+    assert meta["origin"] == "ai_draft" and meta["comment"] == "CE 用户备注" and meta["reason"] == "CE 冲突"
+
+    store.remove("a.b", "incompatibleWith", "c.d")
+    assert store.get_meta("a.b", "incompatibleWith", "c.d") == {}
+
+
+def test_external_db_source_modes(tmp_path: Path) -> None:
+    """J 批:四来源模式;应用≠更新;none=库视为不存在但本地数据保留。"""
+    from rimforge.core.errors import RimForgeError
+    from rimforge.services.external_dbs import ExternalDbManager
+
+    root = tmp_path
+    mgr = ExternalDbManager(root)
+    mgr.configure("use_this_instead", "github", repo="RimSort/Use-This-Instead-Database")
+    info = mgr.apply_source("use_this_instead")
+    assert info["mode"] == "github" and "archive/refs/heads" in info["url"]
+
+    # 应用≠更新:configure 只写配置;none 模式下 update 拒绝(库视为不存在)
+    mgr.configure("use_this_instead", "none")
+    with pytest.raises(RimForgeError):
+        mgr.get("use_this_instead").update()
+
+    # 配置持久化 + 本地数据保留语义(数据文件不被清除)
+    assert mgr.sources()[0]["name"] == "workshop_db"
+    reloaded = ExternalDbManager(root)
+    assert reloaded.apply_source("use_this_instead")["mode"] == "none"
+
+
+def test_create_fix_plan_transitive_enable(tmp_path: Path) -> None:
+    """J 批:create_fix_plan 传递依赖闭包 → enable;kind=fix;复用两段式。"""
+    game = tmp_path / "steamapps" / "common" / "RimWorld"
+    mods_dir = game / "Mods"
+    mods_dir.mkdir(parents=True)
+    for pid, name in (("test.alpha", "Alpha"), ("test.lib", "Lib")):
+        mod = mods_dir / pid.replace(".", "_")
+        (mod / "About").mkdir(parents=True)
+        deps = "<li>test.lib</li>" if pid == "test.alpha" else ""
+        (mod / "About" / "About.xml").write_text(
+            f"<ModData><name>{name}</name><packageId>{pid}</packageId>{deps and f'<modDependencies>{deps}</modDependencies>'}<author>x</author></ModData>",
+            encoding="utf-8",
+        )
+    config = tmp_path / "cfg" / "ModsConfig.xml"
+    config.parent.mkdir(parents=True)
+    # 场景:两模组都装了但都没启用(fix 的典型场景)
+    config.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><ModsConfigData><version>1.6</version>'
+        "<activeMods></activeMods></ModsConfigData>",
+        encoding="utf-8",
+    )
+    bridge = bridge_mod.Bridge(data_root=tmp_path)
+    assert bridge.apply_paths({"config_path": str(config), "game_dir": str(game)})["ok"]
+
+    res = bridge.create_fix_plan("test.alpha")
+    assert res["ok"] is True
+    assert set(res["to_enable"]) == {"test.alpha", "test.lib"}  # 传递闭包
+    assert res["plan"]["kind"] == "fix"
+
+    applied = bridge.confirm_plan(res["plan"]["plan_id"])
+    assert applied["applied"] is True
+    assert set(bridge.active_ids) == {"test.alpha", "test.lib"}

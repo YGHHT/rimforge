@@ -160,6 +160,34 @@
             >{{ mod }}</button>
           </div>
         <p class="mt-1 text-[0.68rem] leading-4 text-text-main">{{ issue.message }}</p>
+        <!-- 引导修复(§5 映射表):仅 missing_dependency(已装未启用)可修;其余灰字去向指引 -->
+        <div v-if="issue.type === 'missing_dependency'" class="mt-1 flex items-center gap-1.5">
+          <button
+            v-for="mod in fixableMods(issue)"
+            :key="mod"
+            type="button"
+            class="rounded bg-accent-success px-2 py-0.5 text-[0.6rem] font-bold text-on-accent-success hover:bg-accent-success/90"
+            title="启用该模组及其已装依赖(产草稿,就地确认)"
+            @click="startFix(mod, issue)"
+          >修复:启用 {{ mod }}</button>
+          <button
+            v-for="mod in unfixableMissing(issue)"
+            :key="`m-${mod}`"
+            type="button"
+            class="cursor-not-allowed rounded bg-bg-muted px-2 py-0.5 text-[0.6rem] text-text-disabled"
+            title="依赖未安装,无法引导修复"
+          >未安装 {{ mod }}——去补全页</button>
+        </div>
+        <p v-else-if="fixHint(issue)" class="mt-1 text-[0.6rem] text-text-disabled">{{ fixHint(issue) }}</p>
+        <!-- 内联确认卡(kind=fix,不进排序页横幅) -->
+        <div v-if="fixPlan && fixPlan.issueId === issue.id" class="mt-1.5 rounded border border-accent-primary/50 bg-accent-primary/10 p-2 text-[0.65rem]">
+          <p class="font-bold">{{ fixPlan.plan.note }}</p>
+          <p class="text-text-subtle">将启用 {{ fixPlan.to_enable.join('、') }};应用后自动重跑诊断。<span v-if="fixPlan.plan.changes.length" class="font-mono">{{ fixPlan.plan.changes.length }} 处变更</span></p>
+          <div class="mt-1 flex gap-1">
+            <button type="button" class="rounded bg-accent-success px-2 py-0.5 font-bold text-on-accent-success hover:bg-accent-success/90" @click="applyFix">应用</button>
+            <button type="button" class="rounded bg-bg-muted px-2 py-0.5" @click="fixPlan = null">取消</button>
+          </div>
+        </div>
         <p v-if="issue.evidence" class="mt-0.5 break-all font-mono text-[0.6rem] text-text-subtle">{{ issue.evidence }}</p>
         <ul v-if="issue.suggested_actions?.length" class="mt-1 list-inside list-disc text-[0.65rem] text-text-dim">
           <li v-for="(action, i) in issue.suggested_actions" :key="i">{{ action }}</li>
@@ -249,6 +277,60 @@ async function copyBlock(block) {
   } catch {
     toast.error('剪贴板不可用')
   }
+}
+
+// ---- 引导修复(§5):仅 missing_dependency 已装未启用可修;就地内联确认,不进排序页横幅 ----
+const fixPlan = ref(null)
+const allModsMap = computed(() => {
+  const map = new Map()
+  for (const mod of [...modStore.activeMods, ...modStore.inactiveMods]) {
+    map.set(mod.packageId, mod)
+  }
+  return map
+})
+
+function fixableMods(issue) {
+  return (issue.mods || []).filter((pid) => allModsMap.value.has(pid) && !modStore.activeIds.includes(pid))
+}
+
+function unfixableMissing(issue) {
+  return (issue.mods || []).filter((pid) => !allModsMap.value.has(pid))
+}
+
+function fixHint(issue) {
+  if (issue.type === 'incompatible') return '无引导修复:互斥需要你决定禁用哪一个(排序页手动处理)'
+  if (issue.type === 'duplicate_package_id') return '无引导修复:去模组页「残留扫描」清理重复包'
+  if (issue.type === 'rule_violation') return '无引导修复:去规则页查看相关规则'
+  return ''
+}
+
+async function startFix(packageId, issue) {
+  const res = await modStore.createFixPlan(packageId)
+  if (res?.ok) {
+    fixPlan.value = { issueId: issue.id, plan: res.plan, to_enable: res.to_enable }
+  } else if (res?.error) {
+    toast.error(res.error.message)
+  }
+}
+
+async function applyFix() {
+  const entry = fixPlan.value
+  if (!entry) return
+  const res = await modStore.confirmPlan(entry.plan.plan_id, modStore.currentOrderForConfirm())
+  if (res?.stale) {
+    // fix plan 同走 stale 保护:就地二次确认
+    const retry = await modStore.confirmPlan(entry.plan.plan_id, modStore.currentOrderForConfirm(), true)
+    if (!retry?.applied) {
+      toast.error(retry?.error?.message || '应用失败')
+      return
+    }
+  } else if (!res?.applied) {
+    toast.error(res?.error?.message || '应用失败')
+    return
+  }
+  fixPlan.value = null
+  toast.success('修复已应用,重新诊断中…')
+  await modStore.loadIssues() // 修完自动重跑诊断(MO2 startGuidedFix 语义)
 }
 
 function locate(packageId) {

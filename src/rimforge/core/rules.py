@@ -1,7 +1,8 @@
-"""Rule merging: native > community > user > dynamic > workshop > builtin.
+"""Rule merging: user > community > native(About) > dynamic > workshop > builtin.
 
-The merge chain follows RimCrow's precedence: stronger sources override weaker
-ones for the same (package, target, rule_type) triple.
+目标语义对齐 RimSort(R10/R13 冻结项):**About < Community < User**,用户规则默认
+覆盖一切;内置/工坊/动态为 RimForge 内部来源,排在原生之下。来源优先级可通过
+:datafunc:`set_source_priority` 在运行时调整(设置页/规则页写入)。
 """
 
 from __future__ import annotations
@@ -12,14 +13,33 @@ from typing import Any
 from .errors import ErrorCode, RimForgeError
 from .models import EffectiveRules, Mod, ModRule, RuleSource, RuleType
 
-SOURCE_STRENGTH: dict[RuleSource, int] = {
+# 默认强度(弱 → 强):builtin 0 / workshop 1 / dynamic 2 / native 3 / community 4 / user 5
+_DEFAULT_SOURCE_STRENGTH: dict[RuleSource, int] = {
     RuleSource.BUILTIN: 0,
     RuleSource.WORKSHOP: 1,
     RuleSource.DYNAMIC: 2,
-    RuleSource.USER: 3,
+    RuleSource.NATIVE: 3,
     RuleSource.COMMUNITY: 4,
-    RuleSource.NATIVE: 5,
+    RuleSource.USER: 5,
 }
+
+# 运行时可覆盖的优先级(R13 来源优先级可调);键为 RuleSource 值字符串,越靠后越强
+_SOURCE_PRIORITY_OVERRIDE: list[str] | None = None
+
+
+def set_source_priority(order: list[str]) -> None:
+    """按"弱 → 强"顺序设置来源优先级;空列表 = 恢复默认。"""
+    global _SOURCE_PRIORITY_OVERRIDE
+    _SOURCE_PRIORITY_OVERRIDE = [str(item).lower() for item in order if str(item).strip()] or None
+
+
+def _strength(source: RuleSource) -> int:
+    if _SOURCE_PRIORITY_OVERRIDE:
+        order = _SOURCE_PRIORITY_OVERRIDE
+        if source.value in order:
+            return order.index(source.value)
+        return -1
+    return _DEFAULT_SOURCE_STRENGTH[source]
 
 ABSOLUTE_RULES = {RuleType.TOP, RuleType.BOTTOM}
 
@@ -37,7 +57,7 @@ def merge_rules(
     for rule_set in rule_sets:
         for rule in rule_set:
             if rule.rule_type in ABSOLUTE_RULES:
-                strength = SOURCE_STRENGTH[rule.source]
+                strength = _strength(rule.source)
                 if strength >= absolute_strength:
                     absolute_strength = strength
                     absolute = rule.rule_type.value
@@ -47,7 +67,7 @@ def merge_rules(
                 continue
             key = (rule.target_id, rule.rule_type)
             existing = merged.get(key)
-            if existing is None or SOURCE_STRENGTH[rule.source] >= SOURCE_STRENGTH[existing.source]:
+            if existing is None or _strength(rule.source) >= _strength(existing.source):
                 merged[key] = rule
     return EffectiveRules(
         package_id=package_id,

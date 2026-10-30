@@ -39,6 +39,7 @@ class ChangePlan(BaseModel):
 
     plan_id: str
     status: PlanStatus = PlanStatus.PROPOSED
+    kind: str = "sort"  # "sort" = AI 交卷(排序页横幅);"fix" = 诊断页引导修复(就地确认)
     source: str = "ui"  # "mcp" = AI submission, "ui" = user action
     note: str = ""
     reasons: list[dict[str, str]] = Field(default_factory=list)
@@ -165,6 +166,7 @@ class PlanStore:
         source: str,
         before: list[str],
         after: list[str],
+        kind: str = "sort",
         note: str = "",
         reasons: list[dict[str, str]] | None = None,
         constraints: list[dict[str, Any]] | None = None,
@@ -177,6 +179,7 @@ class PlanStore:
         plan = ChangePlan(
             plan_id=uuid.uuid4().hex,
             status=PlanStatus.PROPOSED,
+            kind=kind,
             source=source,
             note=note,
             reasons=reasons or [],

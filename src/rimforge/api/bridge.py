@@ -408,16 +408,41 @@ class Bridge:
         return rules
 
     def get_user_rules(self) -> dict[str, Any]:
-        items = [
-            {"owner": owner, "type": kind, "target": target}
-            for owner, bucket in self.user_rules.all().items()
-            for kind, targets in bucket.items()
-            for target in targets
-        ]
+        meta_all = self.user_rules.get_meta_all()
+        items = []
+        for owner, bucket in self.user_rules.all().items():
+            for kind, targets in bucket.items():
+                for target in targets:
+                    meta = meta_all.get(f"{owner}|{kind}|{target}", {})
+                    items.append(
+                        {
+                            "owner": owner,
+                            "type": kind,
+                            "target": target,
+                            "origin": meta.get("origin", "manual"),
+                            "reason": meta.get("reason", ""),
+                            "comment": meta.get("comment", ""),
+                        }
+                    )
         return {"items": items, "count": len(items)}
 
-    def add_user_rule(self, owner: str, rule_type: str, target: str) -> dict[str, Any]:
+    def add_user_rule(self, owner: str, rule_type: str, target: str, comment: str = "") -> dict[str, Any]:
         self.user_rules.add(owner, rule_type, target)
+        meta: dict[str, str] = {"origin": "manual"}
+        if comment.strip():
+            meta["comment"] = comment.strip()
+        self.user_rules.set_meta(owner, rule_type, target, meta)
+        return {"ok": True}
+
+    def set_user_rule_meta(self, owner: str, rule_type: str, target: str, comment: str) -> dict[str, Any]:
+        """编辑器一期:更新用户规则的 comment(不动 origin,保留 ai_draft 标记)。"""
+        existing = self.user_rules.get_meta(owner, rule_type, target)
+        meta = {"origin": existing.get("origin", "manual")}
+        if existing.get("reason"):
+            meta["reason"] = existing["reason"]
+        if comment.strip():
+            meta["comment"] = comment.strip()
+        self.user_rules.set_meta(owner, rule_type, target, meta)
         return {"ok": True}
 
     def remove_user_rule(self, owner: str, rule_type: str, target: str) -> dict[str, Any]:
@@ -957,6 +982,9 @@ class Bridge:
                 self.mods_config, reason=f"confirm_plan:{plan_id}", source="ui"
             )
             self.order_store.write(consumed.after)
+            # 内存态同步:UI 各处(activeMods/徽标)立即反映新顺序
+            parsed = read_mods_config(self.mods_config)
+            self._set_active(parsed.active_ids)
         except Exception:
             # nothing was applied; give the draft back so the user can retry
             self.plans.restore(consumed)
@@ -979,6 +1007,49 @@ class Bridge:
             return {"ok": False, "error": {"code": exc.code.value, "message": exc.message}}
         self._audit_ui(f"reject_plan:{plan_id}")
         return {"ok": True, "rejected": plan_id}
+
+    def create_fix_plan(self, package_id: str) -> dict[str, Any]:
+        """诊断页引导修复(J 批):missing_dependency(已装未启用)→ 传递依赖闭包 enable。
+
+        v1 白名单只有 enable_mod;复用 plan 创建管线(kind='fix'),不进排序页横幅。
+        """
+        if self.order_store is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "未接入游戏,无法修复"}}
+        with self.lock:
+            mods = dict(self.domain_mods)
+            active = list(self.active_ids)
+        if package_id not in mods:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "模组未安装,去补全页获取来源建议"}}
+        if package_id in active:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "该模组已启用,无需修复"}}
+        # 传递依赖闭包:已装未启用的依赖一并 enable;未装依赖进提示不阻塞(宽松)
+        to_enable: list[str] = []
+        missing: list[str] = []
+        seen: set[str] = set()
+        queue = [package_id]
+        while queue:
+            pid = queue.pop(0)
+            if pid in seen:
+                continue
+            seen.add(pid)
+            mod = mods.get(pid)
+            if mod is None:
+                if pid not in missing:
+                    missing.append(pid)
+                continue
+            if pid not in active and pid not in to_enable:
+                to_enable.append(pid)
+            for dep in getattr(mod, "dependencies", None) or []:
+                if dep not in active:
+                    queue.append(dep)
+        if not to_enable:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "没有可启用的已装依赖"}}
+        after = [*active, *to_enable]
+        note = f"引导修复:启用 {package_id}" + (f" 及其已装依赖(未装 {len(missing)} 个,去补全页)" if missing else " 及其依赖")
+        plan = self.plans.create(source="ui", kind="fix", before=active, after=after, note=note)
+        payload = self._plan_dump(plan)
+        payload["missing"] = missing
+        return {"ok": True, "plan": payload, "to_enable": to_enable}
 
     def undo_plan_apply(self, plan_id: str) -> dict[str, Any]:
         """应用成功 toast 的「撤销」(§7.6):按 applied_snapshot_id 恢复,先快照,审计带 plan_id。"""
@@ -1032,6 +1103,13 @@ class Bridge:
                     if not clean:
                         continue
                     self.user_rules.add(owner, key, clean)
+                    # origin/reason(§7.5 实现注):采纳的规则可追溯,reason 仅互斥有意义
+                    meta = {"origin": "ai_draft"}
+                    if key == "incompatibleWith":
+                        reason = str(constraint.get("incompatibleReason", "")).strip()
+                        if reason:
+                            meta["reason"] = reason
+                    self.user_rules.set_meta(owner, key, clean, meta)
                     applied += 1
             if owner not in self.mods:
                 warnings.append(f"未知模组:{owner}(规则已写入,排序时不生效)")
@@ -1910,6 +1988,28 @@ class Bridge:
 
     def external_dbs_status(self) -> dict[str, Any]:
         return {"items": self.external_dbs.status_all()}
+
+    def external_db_configure(
+        self,
+        name: str,
+        mode: str,
+        url: str = "",
+        repo: str = "",
+        local_path: str = "",
+    ) -> dict[str, Any]:
+        """「应用」= 保存来源配置,不触发下载(§7 拍板;立即更新走 external_db_update)。"""
+        try:
+            info = self.external_dbs.configure(name, mode, url=url, repo=repo, local_path=local_path)
+        except RimForgeError as exc:
+            return {"ok": False, "error": {"code": exc.code.value, "message": exc.message}}
+        return {"ok": True, "source": info}
+
+    def external_db_apply_source(self, name: str) -> dict[str, Any]:
+        """把已保存配置生效(刷新 mode/url;configure 内已即时生效,此入口供单独重载)。"""
+        return {"ok": True, "source": self.external_dbs.apply_source(name)}
+
+    def external_db_sources(self) -> dict[str, Any]:
+        return {"ok": True, "items": self.external_dbs.sources()}
 
     def external_db_update(self, name: str) -> dict[str, Any]:
         try:

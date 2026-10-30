@@ -65,6 +65,49 @@ class UserRulesStore:
                 targets.append(target_key)
             self._save(data)
 
+    # ---- meta(origin / reason / comment;独立文件,键 owner|type|target) ----
+
+    def _meta_path(self) -> Path:
+        return self.path.with_name(self.path.stem + "_meta.json")
+
+    def _load_meta(self) -> dict[str, dict[str, str]]:
+        if not self._meta_path().exists():
+            return {}
+        try:
+            payload = json.loads(self._meta_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def _save_meta(self, data: dict[str, dict[str, str]]) -> None:
+        self._meta_path().parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._meta_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self._meta_path())
+
+    def set_meta(self, owner: str, rule_type: str, target: str, meta: dict[str, str]) -> None:
+        key = f"{owner.strip().lower()}|{rule_type}|{target.strip().lower()}"
+        with self._lock:
+            data = self._load_meta()
+            data[key] = {str(k): str(v) for k, v in meta.items() if str(v).strip()}
+            self._save_meta(data)
+
+    def get_meta(self, owner: str, rule_type: str, target: str) -> dict[str, str]:
+        key = f"{owner.strip().lower()}|{rule_type}|{target.strip().lower()}"
+        with self._lock:
+            return self._load_meta().get(key, {})
+
+    def get_meta_all(self) -> dict[str, dict[str, str]]:
+        with self._lock:
+            return self._load_meta()
+
+    def drop_meta(self, owner: str, rule_type: str, target: str) -> None:
+        key = f"{owner.strip().lower()}|{rule_type}|{target.strip().lower()}"
+        with self._lock:
+            data = self._load_meta()
+            if data.pop(key, None) is not None:
+                self._save_meta(data)
+
     def remove(self, owner: str, rule_type: str, target: str) -> bool:
         with self._lock:
             data = self._load()
@@ -79,4 +122,5 @@ class UserRulesStore:
             if not any(bucket.values()):
                 data.pop(owner.strip().lower(), None)
             self._save(data)
-            return True
+        self.drop_meta(owner.strip().lower(), rule_type, target_key)
+        return True

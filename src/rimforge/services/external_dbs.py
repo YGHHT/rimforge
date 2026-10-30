@@ -49,16 +49,68 @@ class ExternalDbStatus:
         }
 
 
-class ExternalZipDb:
-    """Download / parse / serve one packageId-keyed ZIP database."""
+VALID_SOURCE_MODES = ("none", "github", "url", "local")
 
-    def __init__(self, name: str, url: str, data_root: Path) -> None:
+
+class ExternalZipDb:
+    """Download / parse / serve one packageId-keyed ZIP database.
+
+    来源四模式(J 批,R13):none = 库视为不存在(已下载数据保留,load() 返回空);
+    github = owner/repo 归档;url = 直链;local = 本地 zip 路径。配置存
+    ``data/db_sources.json``,"应用"=写配置,"立即更新"=按配置触发下载——两个独立动作。
+    """
+
+    def __init__(self, name: str, url: str, data_root: Path, config_path: Path | None = None) -> None:
         self.name = name
+        self.default_url = url
+        self._config_path = config_path or data_root / "db_sources.json"
+        self.mode = "url"
         self.url = url
+        self.repo = ""
+        self.local_path = ""
         self._dir = data_root / "dbs" / name
         self._data_path = self._dir / "data.json"
         self._meta_path = self._dir / "meta.json"
         self._cache: dict[str, Any] | None = None
+        self.apply_source()
+
+    def _read_configs(self) -> dict[str, dict[str, Any]]:
+        try:
+            payload = json.loads(self._config_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def configure(self, mode: str, url: str = "", repo: str = "", local_path: str = "") -> dict[str, Any]:
+        """保存来源配置;**不触发下载**(与 apply/update 分离,§7 拍板)。"""
+        if mode not in VALID_SOURCE_MODES:
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"未知来源模式: {mode}")
+        configs = self._read_configs()
+        configs[self.name] = {"mode": mode, "url": url.strip(), "repo": repo.strip(), "local": local_path.strip()}
+        self._config_path.parent.mkdir(parents=True, exist_ok=True)
+        self._config_path.write_text(json.dumps(configs, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.apply_source()
+
+    def apply_source(self) -> dict[str, Any]:
+        """把已保存配置生效到本对象(刷新 mode/url 等)。"""
+        config = self._read_configs().get(self.name, {})
+        self.mode = str(config.get("mode") or "url")
+        self.url = str(config.get("url") or "").strip() or self.default_url
+        self.repo = str(config.get("repo") or "").strip()
+        self.local_path = str(config.get("local") or "").strip()
+        if self.mode == "github" and self.repo:
+            owner, _, repo = self.repo.partition("/")
+            self.url = f"https://github.com/{owner}/{repo}/archive/refs/heads/main.zip"
+        return self.source_info()
+
+    def source_info(self) -> dict[str, Any]:
+        return {"name": self.name, "mode": self.mode, "url": self.url, "repo": self.repo, "local": self.local_path}
+
+    def _local_zip_payload(self) -> bytes:
+        path = Path(self.local_path)
+        if not path.exists():
+            raise RimForgeError(ErrorCode.NOT_FOUND, f"本地文件不存在: {path}")
+        return path.read_bytes()
 
     def status(self) -> ExternalDbStatus:
         meta = self._read_meta()
@@ -101,9 +153,15 @@ class ExternalZipDb:
         return not status.installed or status.stale
 
     def update(self, *, timeout: float = 60.0) -> ExternalDbStatus:
+        if self.mode == "none":
+            # none = 库视为不存在:不下载、不加载;已下载数据保留(§7 拍板)
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"{self.name} 来源为 none(已停用),先在补全页应用其他模式")
         try:
-            with urllib.request.urlopen(self.url, timeout=timeout) as response:
-                data = response.read()
+            if self.mode == "local":
+                data = self._local_zip_payload()
+            else:
+                with urllib.request.urlopen(self.url, timeout=timeout) as response:
+                    data = response.read()
         except (OSError, ValueError) as exc:
             raise RimForgeError(ErrorCode.IO_ERROR, f"{self.name} download failed: {exc}") from exc
         payload = self._extract(data)
@@ -155,9 +213,21 @@ class ExternalDbManager:
     """All external ZIP databases by name."""
 
     def __init__(self, data_root: Path) -> None:
+        config_path = data_root / "db_sources.json"
         self._dbs = {
-            name: ExternalZipDb(name, url, data_root) for name, url in DATABASES.items()
+            name: ExternalZipDb(name, url, data_root, config_path=config_path)
+            for name, url in DATABASES.items()
         }
+
+    def configure(self, name: str, mode: str, url: str = "", repo: str = "", local_path: str = "") -> dict[str, Any]:
+        db = self.get(name)
+        return db.configure(mode, url=url, repo=repo, local_path=local_path)
+
+    def apply_source(self, name: str) -> dict[str, Any]:
+        return self.get(name).apply_source()
+
+    def sources(self) -> list[dict[str, Any]]:
+        return [db.source_info() for db in self._dbs.values()]
 
     def get(self, name: str) -> ExternalZipDb:
         db = self._dbs.get(name)

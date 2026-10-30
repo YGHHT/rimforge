@@ -379,12 +379,17 @@ export const useModStore = defineStore('mods', {
       if (res?.items) this.userRules = res.items
       return res
     },
-    async addUserRule(owner, type, target) {
-      const res = await call('add_user_rule', owner, type, target)
+    async addUserRule(owner, type, target, comment = '') {
+      const res = await call('add_user_rule', owner, type, target, comment)
       if (res?.ok) {
         toast.success('用户规则已保存')
         await this.loadUserRules()
       } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async setUserRuleMeta(owner, type, target, comment) {
+      const res = await call('set_user_rule_meta', owner, type, target, comment)
+      if (res?.ok) await this.loadUserRules()
       return res
     },
     async removeUserRule(owner, type, target) {
@@ -607,6 +612,10 @@ export const useModStore = defineStore('mods', {
       }
       return res
     },
+    async createFixPlan(packageId) {
+      return call('create_fix_plan', packageId)
+    },
+
     async adoptPlanConstraints(planId) {
       const res = await call('adopt_plan_constraints', planId)
       return res
