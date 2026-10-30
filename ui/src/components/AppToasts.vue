@@ -8,12 +8,23 @@
     >
       <span class="mr-1 font-bold" :class="textClass(item.type)">{{ typeLabel(item.type) }}</span>
       <span class="text-text-main">{{ item.message }}</span>
+      <button
+        v-if="item.action"
+        type="button"
+        class="ml-2 rounded bg-bg-active px-2 py-0.5 text-[0.65rem] font-bold text-text-main hover:bg-bg-hover"
+        @click="runAction(item)"
+      >{{ item.action.label }}</button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { toasts } from '../lib/toast'
+import { toasts, dismiss } from '../lib/toast'
+
+function runAction(item) {
+  dismiss(item.id)
+  item.action?.run?.()
+}
 
 function borderClass(type) {
   return {

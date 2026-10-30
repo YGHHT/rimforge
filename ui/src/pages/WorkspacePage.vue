@@ -2,20 +2,29 @@
   <div class="flex h-full w-full flex-col gap-1 overflow-auto p-1">
     <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
       <span class="text-xs font-bold">工作台</span>
-      <span class="text-[0.65rem] text-text-subtle">概览与最近快照。模组列表在模组页，恢复在快照页</span>
-      <div class="ml-auto flex gap-1">
-        <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('inventory')">模组页</button>
-        <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('sorting')">排序页</button>
-        <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="refresh">刷新</button>
-      </div>
+      <span class="text-[0.65rem] text-text-subtle">概览与最近快照;操作去模组/排序页(侧栏或 Ctrl+K 跳转)</span>
+      <span data-tour="workspace-status">
+        <span
+          class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+          :class="modStore.isLive ? 'bg-accent-success/15 text-accent-success' : 'bg-accent-warn/15 text-accent-warn'"
+        >{{ modStore.isLive ? '已接入游戏' : '未检测到游戏' }}</span>
+      </span>
     </div>
 
     <div class="rounded-md border border-border-base bg-bg-surface p-3">
-      <div class="mb-2 text-xs font-bold">概览</div>
+      <div class="mb-2 flex items-center">
+        <span class="text-xs font-bold">概览</span>
+        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="refresh">刷新</button>
+      </div>
       <div class="grid grid-cols-2 gap-2 text-center lg:grid-cols-4">
         <div class="rounded bg-bg-muted p-2">
           <div class="text-lg font-bold">{{ summary.total_mods ?? 0 }}</div>
           <div class="text-[0.6rem] text-text-subtle">已安装</div>
+          <div class="mt-1 flex flex-wrap justify-center gap-1">
+            <span v-for="(count, source) in summary.by_source || {}" :key="source" class="rounded bg-bg-active px-1.5 py-0.5 text-[0.6rem]">
+              {{ source }}: {{ count }}
+            </span>
+          </div>
         </div>
         <div class="rounded bg-bg-muted p-2">
           <div class="text-lg font-bold">{{ summary.active_count ?? 0 }}</div>
@@ -30,10 +39,39 @@
           <div class="text-[0.6rem] text-text-subtle">14天错误事件</div>
         </div>
       </div>
-      <div class="mt-2 flex flex-wrap gap-1">
-        <span v-for="(count, source) in summary.by_source || {}" :key="source" class="rounded bg-bg-active px-1.5 py-0.5 text-[0.6rem]">
-          {{ source }}: {{ count }}
-        </span>
+    </div>
+
+    <!-- AI 卡:三行 = MCP 状态 / 待确认计划 / 审计一行(§7.6 数据同源) -->
+    <div
+      class="rounded-md border p-3"
+      :class="pendingPlans.length ? 'border-accent-primary/60 bg-accent-primary/10' : 'border-border-base bg-bg-surface'"
+    >
+      <div class="flex items-center gap-2">
+        <span class="text-xs font-bold">AI 排序</span>
+        <button
+          type="button"
+          class="rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold hover:bg-bg-hover"
+          title="MCP 服务状态与密钥管理"
+          @click="ui.navigate('settings', { tab: 'mcp' })"
+        >
+          MCP {{ mcpStatus.running ? `运行中 :${mcpStatus.port}` : '未启用' }}
+        </button>
+        <div class="ml-auto flex gap-1">
+          <button v-if="pendingPlans.length" type="button" class="rounded bg-accent-primary px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="ui.navigate('sorting')">
+            去排序页确认
+          </button>
+          <button type="button" class="rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="auditOpen = true">审计</button>
+        </div>
+      </div>
+      <div class="mt-2 space-y-1 text-[0.65rem]">
+        <div :class="pendingPlans.length ? 'font-bold text-accent-primary' : 'text-text-subtle'">
+          {{ pendingPlans.length
+            ? `AI 交卷了:${pendingPlans.length} 个草稿待确认`
+            : '暂无 AI 草稿' }}
+        </div>
+        <div class="text-text-subtle">
+          最近动作:{{ latestAudit ? `${latestAudit.tool} · ${latestAudit.ok ? '成功' : '失败'}` : '(暂无记录)' }}
+        </div>
       </div>
     </div>
 
@@ -55,21 +93,51 @@
         <div v-if="!(summary.recent_snapshots || []).length" class="py-4 text-center text-[0.65rem] text-text-subtle">暂无快照</div>
       </div>
     </div>
+
+    <!-- 审计浮层:与设置→MCP 同源(mcp_get_audit,一份查询) -->
+    <div v-if="auditOpen" class="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6" @click.self="auditOpen = false">
+      <div class="flex max-h-full w-full max-w-xl flex-col rounded-md border border-border-strong bg-bg-elevated shadow-xl">
+        <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
+          <span class="text-xs font-bold">MCP 调用审计(近 20 条)</span>
+          <button type="button" class="ml-auto rounded px-1.5 text-xs text-text-dim hover:bg-bg-hover" @click="auditOpen = false">×</button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-auto p-2 font-mono text-[0.65rem]">
+          <div v-for="(item, index) in auditItems" :key="index" class="flex items-center gap-2 border-b border-border-base/30 px-1 py-1 last:border-b-0">
+            <span class="shrink-0 text-text-subtle">{{ item.ts }}</span>
+            <span class="min-w-0 flex-1 truncate">{{ item.tool }}</span>
+            <span class="shrink-0 text-text-subtle">{{ item.key }}</span>
+            <span class="shrink-0" :class="item.ok ? 'text-accent-success' : 'text-accent-danger'">{{ item.ok ? 'ok' : 'fail' }}</span>
+          </div>
+          <p v-if="!auditItems.length" class="p-4 text-center text-text-subtle">暂无审计记录</p>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
+import { call } from '../lib/bridge'
 
 const modStore = useModStore()
 const ui = useUiStore()
 const summary = computed(() => modStore.workspaceSummary || {})
 const errorEvents = computed(() => summary.value.error_history?.events ?? 0)
+const pendingPlans = computed(() => modStore.plans)
+
+const mcpStatus = ref({})
+const auditItems = ref([])
+const auditOpen = ref(false)
+const latestAudit = computed(() => auditItems.value[0] || null)
 
 async function refresh() {
   await modStore.loadWorkspaceSummary()
+  await modStore.loadPlans()
+  mcpStatus.value = (await call('mcp_status')) || {}
+  const audit = await call('mcp_get_audit', 20)
+  if (audit?.items) auditItems.value = audit.items
 }
 
 onMounted(refresh)

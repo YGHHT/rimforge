@@ -36,7 +36,7 @@ from typing import Any
 from ..core.diagnosis import diagnose_load_order
 from ..core.errors import ErrorCode, RimForgeError
 from ..core.models import EffectiveRules, Mod, ModRule, ModSource, RuleSource, RuleType
-from ..core.plan import ChangePlan, PlanStore, diff_orders
+from ..core.plan import ChangePlan, PlanStatus, PlanStore, diff_orders
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
 from ..core.sorter import build_issues_payload, sort_mods
@@ -971,6 +971,35 @@ class Bridge:
             return {"ok": False, "error": {"code": exc.code.value, "message": exc.message}}
         self._audit_ui(f"reject_plan:{plan_id}")
         return {"ok": True, "rejected": plan_id}
+
+    def undo_plan_apply(self, plan_id: str) -> dict[str, Any]:
+        """应用成功 toast 的「撤销」(§7.6):按 applied_snapshot_id 恢复,先快照,审计带 plan_id。"""
+        if self.order_store is None or self.snapshots is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "未接入游戏,无法撤销"}}
+        plan = self.plans.find(plan_id)
+        if plan is None or plan.applied_snapshot_id is None:
+            return {
+                "ok": False,
+                "error": {"code": ErrorCode.PLAN_NOT_FOUND.value, "message": "计划不存在或尚未应用"},
+            }
+        try:
+            target = self.snapshots.get(plan.applied_snapshot_id)
+        except RimForgeError:
+            return {
+                "ok": False,
+                "error": {"code": "NOT_FOUND", "message": "原快照已过期,可在备份页签查看历史"},
+            }
+        safety = self.snapshots.restore(plan.applied_snapshot_id, self.mods_config)
+        parsed = read_mods_config(self.mods_config)
+        self._set_active(parsed.active_ids)
+        plan.status = PlanStatus.ROLLED_BACK
+        self._audit_ui(f"undo_plan_apply:{plan_id}")
+        return {
+            "ok": True,
+            "restored_snapshot_id": target.snapshot_id,
+            "safety_snapshot_id": safety.snapshot_id,
+            "active_ids": list(self.active_ids),
+        }
 
     def adopt_plan_constraints(self, plan_id: str) -> dict[str, Any]:
         """「采纳为规则」: persist a draft's soft constraints into user rules (§7.5)."""

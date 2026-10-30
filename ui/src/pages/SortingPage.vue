@@ -1,5 +1,7 @@
 <template>
-  <div class="flex h-full w-full gap-1">
+  <div class="flex h-full w-full flex-col gap-1">
+    <PlanBanner />
+    <div class="flex min-h-0 flex-1 gap-1">
       <!-- 左：选中模组详情（缩略图 + 元数据） -->
       <section v-if="ui.sortCols.details" class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="border-b border-border-base px-3 py-2 text-xs font-bold text-text-dim">模组详情</div>
@@ -88,6 +90,11 @@
             <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
             <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
             <span class="shrink-0 rounded bg-bg-active px-1 text-[0.6rem] font-bold text-text-subtle">{{ mod.source === 'workshop' ? '工坊' : mod.source === 'core' ? '核心' : '本地' }}</span>
+            <span
+              v-if="aiTouched.has(mod.packageId)"
+              class="shrink-0 rounded bg-accent-primary/20 px-1 text-[0.6rem] font-bold text-accent-primary"
+              title="AI 草稿建议改动此行(拖拽不受影响)"
+            >AI</span>
             <button
               type="button"
               class="rounded px-1 text-[0.6rem] font-bold text-accent-success hover:bg-accent-success/10"
@@ -219,6 +226,11 @@
               <span class="w-7 text-right font-mono text-text-subtle">{{ positionOf(mod.packageId) }}</span>
               <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
               <span class="shrink-0 rounded bg-bg-active px-1 text-[0.6rem] font-bold text-text-subtle">{{ mod.source === 'workshop' ? '工坊' : mod.source === 'core' ? '核心' : '本地' }}</span>
+              <span
+                v-if="aiTouched.has(mod.packageId)"
+                class="shrink-0 rounded bg-accent-primary/20 px-1 text-[0.6rem] font-bold text-accent-primary"
+                title="AI 草稿建议改动此行(拖拽不受影响)"
+              >AI</span>
               <span
                 v-if="severityOf(mod)"
                 class="flex h-4 w-4 shrink-0 items-center justify-center"
@@ -424,6 +436,8 @@
       >{{ item.label }}</button>
     </div>
 
+    </div>
+
     <!-- 导入清单浮层(只进不出) -->
     <ImportOrderOverlay v-if="importOpen" @close="importOpen = false" />
   </div>
@@ -437,6 +451,7 @@ import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import ImportOrderOverlay from '../components/ImportOrderOverlay.vue'
+import PlanBanner from '../components/PlanBanner.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
@@ -444,6 +459,9 @@ const modStore = useModStore()
 // 「导入清单」浮层(传输页折叠的家)与备份页签「显示全部」
 const importOpen = ref(false)
 const backupShowAll = ref(false)
+
+// AI 草稿行内 badge:changes[] 里所有 package_id 都标(不分 op 不分栏,拖拽热区不变)
+const aiTouched = computed(() => modStore.planTouchedIds())
 
 async function onCopyOrder() {
   // store.exportOrder 自行复制到剪贴板并提示;对外仅保留纯文本一种(只进不出)

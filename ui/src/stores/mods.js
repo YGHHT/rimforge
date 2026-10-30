@@ -13,6 +13,7 @@ export const useModStore = defineStore('mods', {
     live: false, // true when data came from the pywebview bridge
     issues: [],
     sortWarnings: [],
+    plans: [], // 待确认 AI 草稿(kind=sort),横幅与工作台 AI 卡共用
     snapshots: [],
     logFiles: [],
     logBlocks: [],
@@ -563,6 +564,56 @@ export const useModStore = defineStore('mods', {
     async modSettingsDelete(owner) {
       return call('mod_settings_delete', owner)
     },
+    // ---- AI 草稿(排序页横幅 + 工作台 AI 卡共用,§7.6) ----
+    async loadPlans() {
+      const res = await call('list_plans')
+      if (res?.ok) this.plans = (res.plans || []).filter((plan) => plan.kind === 'sort')
+      return res
+    },
+    sortPlans() {
+      return this.plans
+    },
+    planTouchedIds() {
+      const ids = new Set()
+      for (const plan of this.plans) {
+        for (const change of plan.changes || []) {
+          if (change.package_id) ids.add(change.package_id)
+        }
+      }
+      return ids
+    },
+    async confirmPlan(planId, currentOrder, overwrite = false) {
+      const res = await call('confirm_plan', planId, currentOrder || null, overwrite)
+      if (res?.applied) {
+        await this.loadPlans()
+        await this.loadSnapshots()
+        await this.loadWorkspace()
+      }
+      return res
+    },
+    async rejectPlan(planId) {
+      const res = await call('reject_plan', planId)
+      if (res?.ok) await this.loadPlans()
+      return res
+    },
+    async undoPlanApply(planId) {
+      const res = await call('undo_plan_apply', planId)
+      if (res?.ok) {
+        await this.loadPlans()
+        await this.loadSnapshots()
+        await this.loadWorkspace()
+      }
+      return res
+    },
+    async adoptPlanConstraints(planId) {
+      const res = await call('adopt_plan_constraints', planId)
+      return res
+    },
+    // 把当前启用顺序交给 confirm_plan(UI 恒传,含未保存拖拽;§7.6)
+    currentOrderForConfirm() {
+      return [...this.activeIds]
+    },
+
     async residueList() {
       return call('residue_list')
     },

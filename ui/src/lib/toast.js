@@ -16,6 +16,15 @@ export function dismiss(id) {
   if (index >= 0) toasts.splice(index, 1)
 }
 
+// 带动作按钮的 toast(如应用成功后的「撤销」);action = { label, run }
+export function toastAction(message, action, timeout = 6000) {
+  const id = ++seq
+  toasts.push({ id, message, type: 'success', action })
+  setTimeout(() => dismiss(id), timeout)
+  return id
+}
+toast.action = toastAction
+
 toast.success = (message) => toast(message, 'success')
 toast.info = (message) => toast(message, 'info')
 toast.warning = (message) => toast(message, 'warning', 4200)

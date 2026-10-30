@@ -214,12 +214,18 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, reactive, ref } from 'vue'
+import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
 import TabButton from '../components/TabButton.vue'
 import McpSettings from '../components/McpSettings.vue'
 import InstancesPanel from '../components/InstancesPanel.vue'
+
+// 深链消费(§0):navigate('settings', {tab}) → 先切页后传参,一次性消费
+function applyPendingParams() {
+  const params = ui.takePendingParams()
+  if (params?.tab) ui.settingsTab = params.tab
+}
 
 const ui = useUiStore()
 const modStore = useModStore()
@@ -232,7 +238,10 @@ function onLocaleChange(event) {
   modStore.saveSetting('locale', value)
 }
 
+watch(() => ui.pendingParams, (p) => { if (p) applyPendingParams() })
+
 onMounted(() => {
+  applyPendingParams()
   modStore.loadSettings().then(() => {
     strategy.value = modStore.settings?.sort_strategy || 'weighted-topological'
   })

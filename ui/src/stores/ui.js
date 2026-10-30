@@ -86,6 +86,10 @@ export const useUiStore = defineStore('ui', {
     firstRunOpen: false,
     sortConflictOpen: false,
     diagnosticsTab: 'log',
+    // 深链机制(§0):navigate(page, {tab, focus}),目标页 takePendingParams 一次性消费
+    pendingParams: null,
+    // toast 撤销用计划计数缓存(工作台 AI 卡与排序页横幅共用拉取)
+    pendingPlanCount: 0,
   }),
   getters: {
     navGroups: () => {
@@ -98,10 +102,17 @@ export const useUiStore = defineStore('ui', {
     },
   },
   actions: {
-    navigate(pageId) {
+    navigate(pageId, params) {
       if (PAGES.some((page) => page.id === pageId)) {
         this.activePage = pageId
+        // 先切页后传参:params 一次性消费,目标页读完即清(§0 深链三约束)
+        this.pendingParams = params ? { tab: params.tab, focus: params.focus } : null
       }
+    },
+    takePendingParams() {
+      const params = this.pendingParams
+      this.pendingParams = null
+      return params
     },
     locateMod(packageId) {
       this.selectedModId = packageId

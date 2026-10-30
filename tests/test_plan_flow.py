@@ -337,3 +337,31 @@ def test_snapshot_ring_keep_count(tmp_path: Path) -> None:
     removed = service.rotate(keep_days=30, keep_count=5)
     assert len(service.list()) == 5
     assert removed == 15
+
+
+def test_undo_plan_apply_roundtrip(tmp_path: Path) -> None:
+    """验收 17:应用成功后 ≤3 次点击回到确认前(toast 撤销 → undo_plan_apply)。"""
+    bridge, config = _bridge(tmp_path)
+    plan = bridge.plans.create(source="mcp", before=["test.alpha", "test.beta"], after=["test.beta", "test.alpha"])
+
+    applied = bridge.confirm_plan(plan.plan_id)
+    assert applied["applied"] is True
+    applied_snapshot = applied["snapshot_id"]
+
+    undo = bridge.undo_plan_apply(plan.plan_id)
+    assert undo["ok"] is True
+    assert undo["restored_snapshot_id"] == applied_snapshot  # 撤销恢复的是确认前快照
+    assert undo["safety_snapshot_id"]  # 撤销本身也先拍了快照(可再撤销)
+    assert bridge.plans.find(plan.plan_id).status.value == "rolled_back"
+    assert "test.alpha" in config.read_text(encoding="utf-8")
+
+    # 未应用的计划 → PLAN_NOT_FOUND(不假冒可撤销)
+    fresh = bridge.plans.create(source="mcp", before=["test.alpha", "test.beta"], after=["test.alpha", "test.beta"])
+    missing = bridge.undo_plan_apply(fresh.plan_id)
+    assert missing["ok"] is False and missing["error"]["code"] == "PLAN_NOT_FOUND"
+
+    # 审计串链:mcp 提交 → ui 确认 → ui 撤销(§7.6)
+    audit = bridge.mcp_get_audit(limit=10)
+    tools = [item["tool"] for item in audit.get("items", [])]
+    assert any("confirm_plan" in tool for tool in tools)
+    assert any("undo_plan_apply" in tool for tool in tools)

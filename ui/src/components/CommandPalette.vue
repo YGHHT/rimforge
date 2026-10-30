@@ -162,20 +162,14 @@ const commands = computed(() => {
       category: '设置',
       label: '打开 MCP 设置',
       hint: '',
-      run: () => {
-        ui.settingsTab = 'mcp'
-        ui.navigate('settings')
-      },
+      run: () => ui.navigate('settings', { tab: 'mcp' }),
     },
     {
       id: 'nav:settings-appearance',
       category: '设置',
       label: '打开外观设置（字号）',
       hint: '',
-      run: () => {
-        ui.settingsTab = 'appearance'
-        ui.navigate('settings')
-      },
+      run: () => ui.navigate('settings', { tab: 'appearance' }),
     },
   )
   return list
