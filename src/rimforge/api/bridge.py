@@ -1307,9 +1307,47 @@ class Bridge:
             self._preview_cache[package_id] = result
         return result
 
+    def get_search_ignore(self) -> dict[str, Any]:
+        """忽略规则配置(data/search_ignore.json 字符串数组;不存在 = 空)。"""
+        from ..services.file_search import load_ignore_rules
+
+        return {"ok": True, "items": load_ignore_rules(self.root)}
+
+    def save_search_ignore(self, entries: list[str] | None = None) -> dict[str, Any]:
+        """保存忽略规则;保留用户原始顺序(不排序不去重,§10)。"""
+        import json as jsonlib
+
+        path = self.root / "data" / "search_ignore.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        clean = [str(entry) for entry in (entries or []) if str(entry).strip()]
+        path.write_text(jsonlib.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"ok": True, "items": clean}
+
+    def _texture_log_path(self) -> Path:
+        return self.root / "data" / "texture_opt_log.json"
+
+    def _texture_log_load(self) -> dict[str, dict[str, Any]]:
+        try:
+            payload = json.loads(self._texture_log_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def _texture_log_record(self, package_id: str, mod_dir: Path) -> None:
+        log = self._texture_log_load()
+        log[package_id] = {
+            "mtime": int(mod_dir.stat().st_mtime),
+            "processed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        self._texture_log_path().parent.mkdir(parents=True, exist_ok=True)
+        self._texture_log_path().write_text(
+            json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
     def texture_metrics(self, limit: int = 20) -> dict[str, Any]:
         per_mod: list[dict[str, Any]] = []
         deadline = time.perf_counter() + 10.0
+        opt_log = self._texture_log_load()
         with self.lock:
             snapshot = list(self.mods.items())
         for pid, raw in snapshot:
@@ -1333,17 +1371,32 @@ class Bridge:
                 continue
             if counts:
                 largest.sort(reverse=True)
+                # 已优化 = 处理过 且 目录 mtime 未变(被 Steam 更新覆盖则回「待处理」)
+                record = opt_log.get(pid)
+                optimized = bool(record and record.get("mtime") == int(Path(base).stat().st_mtime))
                 per_mod.append(
                     {
                         "packageId": pid,
                         "name": raw.get("name", pid),
                         "files": counts,
                         "bytes": total,
+                        "optimized": optimized,
                         "largest": [{"path": item[1], "bytes": item[0]} for item in largest[:5]],
                     }
                 )
         per_mod.sort(key=lambda item: -item["bytes"])
-        return {"items": per_mod[:limit], "mods_with_textures": len(per_mod)}
+        for item in per_mod:
+            item["package_id"] = item.pop("packageId")
+            item["status"] = "optimized" if item["optimized"] else "pending"
+            item["status_label"] = "已优化" if item["optimized"] else "待处理"
+        failed = sum(1 for record in opt_log.values() if record.get("status") == "failed")
+        return {
+            "items": per_mod[:limit],
+            "total_mods": len(per_mod),
+            "optimized_mods": sum(1 for item in per_mod if item["optimized"]),
+            "pending_mods": sum(1 for item in per_mod if not item["optimized"]),
+            "failed_mods": failed,
+        }
 
     def optimize_textures(self, package_id: str) -> dict[str, Any]:
         base = self._mod_dir(package_id)
@@ -1368,6 +1421,9 @@ class Bridge:
                 files += 1
             except Exception:
                 continue
+        if files:
+            with contextlib.suppress(OSError):
+                self._texture_log_record(package_id, base)
         return {"ok": True, "files": files, "before": before_total, "after": after_total, "saved": before_total - after_total}
 
     # ---- tool: mod settings file ----
@@ -1691,8 +1747,11 @@ class Bridge:
         with self.lock:
             mods = {pid: Path(str(raw.get("path"))) for pid, raw in self.mods.items() if raw.get("path")}
         try:
+            from ..services.file_search import load_ignore_rules
+
             outcome = search_mod_content(
-                mods, query, scope_ids=scope, extensions=extensions, regex=regex, case_sensitive=case_sensitive
+                mods, query, scope_ids=scope, extensions=extensions, regex=regex, case_sensitive=case_sensitive,
+                ignore_rules=load_ignore_rules(self.root),
             )
         except ValueError as exc:
             return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(exc)}}

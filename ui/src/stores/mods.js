@@ -614,6 +614,14 @@ export const useModStore = defineStore('mods', {
       return [...this.activeIds]
     },
 
+    // ---- 文件搜索忽略规则(§10:字符串数组,不存在 = 空) ----
+    async getSearchIgnore() {
+      return call('get_search_ignore')
+    },
+    async saveSearchIgnore(entries) {
+      return call('save_search_ignore', entries)
+    },
+
     async residueList() {
       return call('residue_list')
     },

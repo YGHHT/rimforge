@@ -7,6 +7,8 @@ capped on both file count and total characters so huge workshops stay snappy.
 
 from __future__ import annotations
 
+import fnmatch
+import json
 import re
 import time
 from collections.abc import Callable
@@ -20,6 +22,40 @@ TEXT_EXTENSIONS = {
 BINARY_NAMES = {"thumbs.db", "desktop.ini"}
 
 DEFAULT_TIME_BUDGET = 8.0
+DEFAULT_IGNORE_FILE = "search_ignore.json"
+
+
+def load_ignore_rules(data_root: Path) -> list[str]:
+    """读 data/search_ignore.json;不存在 = 空列表,不创建文件(§10)。
+
+    字符串数组;含 ``*``/``**`` 视为 glob,否则视为相对 Mods 根的目录前缀;
+    大小写统一不敏感。
+    """
+    path = Path(data_root) / "data" / DEFAULT_IGNORE_FILE
+    if not path.exists():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(payload, list):
+        return []
+    return [str(entry) for entry in payload if str(entry).strip()]
+
+
+def is_ignored(rel_path: str, rules: list[str]) -> bool:
+    """rel_path 为相对模组根的 posix 路径;先目录前缀再 glob,统一小写比较。"""
+    normalized = rel_path.replace("\\", "/").lower()
+    for rule in rules:
+        rule_norm = rule.replace("\\", "/").lower().strip("/")
+        if "*" in rule or "?" in rule:
+            if fnmatch.fnmatch(normalized, rule_norm) or fnmatch.fnmatch(
+                normalized, f"{rule_norm}/*"
+            ):
+                return True
+        elif normalized.startswith(f"{rule_norm}/") or normalized == rule_norm:
+            return True
+    return False
 DEFAULT_FILE_CAP = 30_000
 DEFAULT_FILE_SIZE = 512_000
 DEFAULT_HITS_CAP = 400
@@ -60,6 +96,7 @@ def search_mod_content(
     regex: bool = False,
     case_sensitive: bool = False,
     time_budget: float = DEFAULT_TIME_BUDGET,
+    ignore_rules: list[str] | None = None,
 ) -> SearchOutcome:
     """Search file contents; ``mods`` maps package id → mod folder path."""
     needle = query.strip()
@@ -102,6 +139,8 @@ def search_mod_content(
                     break
                 if path.suffix.lower() not in wanted or path.name.lower() in BINARY_NAMES:
                     continue
+                if ignore_rules and is_ignored(str(path.relative_to(root)), ignore_rules):
+                    continue  # 先 ext 筛再 ignore 筛(§10 实现注)
                 try:
                     if path.stat().st_size > DEFAULT_FILE_SIZE:
                         continue

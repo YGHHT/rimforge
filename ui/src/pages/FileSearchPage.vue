@@ -19,13 +19,14 @@
           <option value="active">仅启用</option>
         </select>
         <button class="rounded bg-bg-active px-3 py-1.5 text-xs font-bold hover:opacity-80" @click="run">搜索</button>
+        <button type="button" class="rounded bg-bg-inset px-2 py-1.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" title="忽略目录/通配符,搜文本跳过 Textures 等大目录" @click="openIgnore">忽略规则</button>
       </div>
     </div>
     <div class="flex min-h-0 flex-1 gap-1">
       <div class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="border-b border-border-base px-3 py-2 text-[0.7rem] text-text-subtle">
           {{ outcome.total ?? 0 }} 条命中 · 扫描 {{ outcome.files_scanned ?? 0 }} 个文件
-          <span v-if="outcome.truncated" class="text-accent-warn">（已达上限，结果被截断）</span>
+          <span v-if="outcome.truncated" class="text-accent-warn">（已达 {{ hitCap }} 条上限，缩小范围或增加忽略规则）</span>
         </div>
         <div class="flex-1 overflow-auto p-1">
           <div
@@ -54,6 +55,35 @@
         </div>
       </div>
     </div>
+
+    <!-- 忽略规则浮层(§16 迁移:工具页 ignore 编辑器的家) -->
+    <div v-if="ignoreOpen" class="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6" @click.self="ignoreOpen = false">
+      <div class="flex max-h-full w-full max-w-xl flex-col rounded-md border border-border-strong bg-bg-elevated shadow-xl">
+        <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
+          <span class="text-xs font-bold">忽略规则</span>
+          <span class="text-[0.65rem] text-text-subtle">含 * 即通配符;否则为相对 Mods 根的目录前缀;只影响本页搜索</span>
+          <button type="button" class="ml-auto rounded px-1.5 text-xs text-text-dim hover:bg-bg-hover" @click="ignoreOpen = false">×</button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-auto p-3">
+          <p v-if="!ignoreDraft.length" class="mb-2 rounded border border-dashed border-border-base p-3 text-center text-[0.7rem] text-text-subtle">
+            暂无忽略规则，所有目录都会被搜索
+          </p>
+          <div v-for="(entry, index) in ignoreDraft" :key="index" class="mb-1 flex gap-1">
+            <input
+              v-model="ignoreDraft[index]"
+              placeholder="如 Textures/ 或 **/node_modules/**"
+              class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem]"
+            />
+            <button type="button" class="rounded bg-bg-muted px-2 text-[0.65rem] text-accent-danger hover:bg-bg-hover" @click="ignoreDraft.splice(index, 1)">删</button>
+          </div>
+          <button type="button" class="mt-1 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ignoreDraft.push('')">添加一行</button>
+        </div>
+        <div class="flex items-center gap-2 border-t border-border-base p-2">
+          <span class="text-[0.6rem] text-text-subtle">保存后自动重跑当前查询</span>
+          <button type="button" class="ml-auto rounded bg-accent-primary px-3 py-1 text-[0.7rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="saveIgnore">保存</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -70,6 +100,25 @@ const scopeMode = ref('all')
 const outcome = ref({})
 const preview = ref(null)
 const searched = ref(false)
+const hitCap = 400
+const ignoreOpen = ref(false)
+const ignoreDraft = ref([])
+
+async function openIgnore() {
+  const res = await modStore.getSearchIgnore()
+  ignoreDraft.value = [...(res?.items || [])]
+  ignoreOpen.value = true
+}
+
+async function saveIgnore() {
+  const res = await modStore.saveSearchIgnore(ignoreDraft.value.filter((entry) => entry.trim()))
+  if (res?.ok) {
+    ignoreOpen.value = false
+    toast.success('忽略规则已保存')
+    // 保存后自动重跑当前查询(查询非空一律重跑,§10)
+    if (query.value.trim()) void run()
+  } else if (res?.error) toast.error(res.error.message)
+}
 
 async function run() {
   if (!query.value.trim()) {
