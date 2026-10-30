@@ -3,6 +3,9 @@
 MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三个参考项目的功能全集，
 并以 MCP 工具层作为外部 AI 的唯一业务入口（不内置 LLM）。
 
+> **页面清单以 `pages-spec.md` 为准（11 页）**；下方「页面清单（16 页）」与批次
+> B–F 中的 16 页表述为历史记录，保留审计线索，**不再执行**。
+
 ## 复刻来源与许可策略
 
 | 项目 | 许可 | 策略 |
@@ -15,18 +18,19 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 
 ## 已确认决策
 
-- MCP-first：不内置 LLM（litellm 已移除）；外部 AI 通过 MCP 工具读写模组状态。
+- MCP-first：不内置 LLM（litellm 已移除）；外部 AI 通过 MCP 工具**读取模组状态并提交
+  排序草稿**（唯一写路径；确认与落盘由用户在 UI 完成，见 mcp-sort-transfer §7.4）。
 - 三层规则：About.xml / 社区规则库 / 用户规则；社区库与 RimSort Community-Rules-Database 格式兼容。
 - git：origin = https://github.com/YGHHT/rimforge.git
 
 ## 应用外壳与导航
 
 - 顶栏：logo｜Profile 切换器｜启动游戏｜MCP 徽标｜命令面板（Ctrl+K）。
-- 左侧导航（PAGES manifest，四组 16 页）：
+- 左侧导航（PAGES manifest，四组 11 页，清单以 pages-spec.md 为准）：
   - 管理：工作台 / 排序 / 模组 / 规则
-  - 维护：诊断 / 更新 / 补全 / 残留清理 / 贴图优化
-  - 数据：传输 / 文件搜索 / 数据
-  - 系统：AI 控制台 / 工具 / 设置 / 引导
+  - 维护：诊断 / 更新 / 补全
+  - 实用：贴图优化 / 文件搜索
+  - 系统：设置 / 引导
 - 底栏：扫描状态、模组计数、任务进度、Profile、版本。
 - 全局浮层：CommandPalette、DiffOverlay、IssuesOverlay、RulesOverlay、HelpOverlay、
   FirstRunSetup、ConflictResolver、SortRuleConflictResolver、Toast、任务进度窗。
@@ -36,18 +40,20 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 1. 游戏日志 Player.log：块折叠 + 归因富化器 + BetterModSort DLL 栈帧归因；watchdog 实时增量 tail；
    MCP read_log_blocks 支持 since_token 增量。
 2. 应用日志：core/log_setup.py（RotatingFileHandler → data/logs/rimforge.log）；诊断页应用日志 tab。
-3. MCP 审计日志：data/logs/audit.jsonl + bridge 查询 API → AI 控制台时间线。
+3. MCP 审计日志：data/logs/audit.jsonl + bridge 查询 API → 工作台 AI 卡摘要。
 4. 分享出口：诊断页「复制给 AI」；rentry 上传为后续占位。
 5. 错误历史缓存：data/logs/error_history.json（BetterModSort ErrorHistoryManager 语义）。
 
 ## MCP 接入与分配
 
 - 已就绪：stdio + Streamable HTTP（127.0.0.1:18971）、KeyStore（rfk_ 密钥、scrypt、read/write scope、
-  吊销）、写工具 confirm、快照回滚、审计钩子。
+  吊销）、审计钩子。
 - 分配：端点（stdio + HTTP）；每客户端一把配对 key；scope 两级（read 默认 / write 显式）；
-  审计查询 API。
-- 必补工具：add_user_rules / remove_user_rules（软约束，走审核队列）、get_error_summary 升级
-  （DLL 归因 + 错误历史）、get_rules_db_status；可选 get_mod_user_data / get_group_mods。
+  审计查询 API。**白名单收紧**（mcp-sort-transfer §7.4）：write scope 仅 HTTP 通道授出，
+  AI 写面唯一 = `submit_load_order` 产草稿；preview/apply/rollback/规则写移交 UI。
+- 工具面：`get_sort_brief`（R11）待做；`get_error_summary`（DLL 归因 + 错误历史）、
+  `get_rules_db_status`、`get_mod_user_data` / `get_group_mods` 已上线；
+  `add_user_rules` / `remove_user_rules` 由 UI 规则编辑器与草稿「采纳为规则」承接。
 - 配对四步：启动 MCP → 匿名只读 → 签发 key → `rimforge mcp-config` 接入客户端。
 
 ## 页面清单（16 页）
@@ -83,6 +89,21 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 - **E 功能页**：文件搜索 / 残留清理 / 传输（六格式）/ 数据 + 工具（规则库管理卡）。✅
 - **F 重后端 + 收尾**：贴图优化 / 补全 / 设置多 tab / 引导；全量回归（44 测试/ruff/mypy/build 全绿）。✅
 
+## 批次 H–K（排序域 R1–R15，待做）
+
+依赖顺序：**H 是地基**，I/J 可并行，K 最后（TourOverlay 要锚定真实 UI 元素，
+UI 定稿后再做）。条目出处与验收见 `mcp-sort-transfer.md` §3/§5/§6。
+
+| 批次 | 内容 | 覆盖 |
+| --- | --- | --- |
+| **H 计划基础设施**（地基） | PlanStore 生命周期改造（proposed→reviewed→applied→rolled_back + 应用历史）；`submit_load_order` 唯一 MCP 写工具（产草稿不落盘）；**MCP 白名单收紧**（sort_load_order 去 apply 直写；preview/apply/rollback/add_user_rules 移出 MCP 面，移交 bridge）；排序页 AI 横幅 + 明细浮层 + 行内 badge；快照环形保留（20 份+30 天）；审计 source 规则与 plan_id 串链；错误码（PLAN_NOT_FOUND 等）；应用前重算 diff 防覆盖手动改动 | R1–R9 |
+| **I 排序语义** | tier 清单（硬编码+设置覆盖）；破环解释输出；classic/edge-enhanced 策略；TOP/BOTTOM 安置语义校验 | R10 |
+| **J 规则库** | 四来源模式（none/github/URL/本地文件；**社区规则库同样四模式**）；`external_dbs.py` 加 `configure_source(name, mode, config)` 与 `apply_source(name)`（**应用≠更新，两个独立动作**；none=库视为不存在、本地数据保留）；规则编辑器一期（行内可编辑/可删/comment；二期批量另列）；来源优先级可调（规则页链上直调）+ **SOURCE_STRENGTH 重排**（builtin0/workshop1/dynamic2/native3/community4/user5，修验收 #9）；草稿软约束「采纳为规则」（含 reason + origin 标记）；**更新页数据库 tab 配置按钮同步移除改跳转补全页** | R11–R13 |
+| **K 引导与迁移** | TourOverlay 教程库（firststeps 含步骤 0「你从哪来」迁移识别）；引导页对照卡 + 「这是什么」说明模式；工作台 AI 卡 | R14–R15 |
+
+**不属于 H–K 的单列任务**：规则库构建器 compare/merge（R13 标注为待办）、
+多人兼容检测、内置排序器推倒重写（明确不做，见 mcp-sort-transfer §8）。
+
 ## 批次 G（三项目剩余功能全量复刻）✅
 
 - **工坊更新检测**：Steam Web API 匿名 GetPublishedFileDetails 批量查询 vs ACF timeupdated（无需 key），
@@ -99,4 +120,6 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 
 - Steamworks 客户端 IPC（RimSort SteamworksPy）：以 steam:// 协议引导与 SteamCMD 路径替代。
 - todds 外部工具：RimForge 自有无损贴图管线已覆盖其用户语义。
-- RimCrow 翻译覆盖语言包 / AI 别名批量生成：属 UI 装饰层，后续按需补。
+- RimCrow 翻译覆盖语言包：属 UI 装饰层，后续按需补。
+- RimCrow AI 别名批量生成：**不做**（不内置 LLM，MCP 白名单冻结无 user_data 写工具，
+  与"诊断不造假"同一条诚实原则）；别名由用户数据表单手动维护。
