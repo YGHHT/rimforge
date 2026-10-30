@@ -313,7 +313,7 @@
             </div>
           </template>
 
-          <!-- 备份：快照列表，可直接恢复 -->
+          <!-- 备份：快照列表（快照的家,独立页已取消），可直接恢复 -->
           <template v-else>
             <div class="mb-2 flex items-center justify-between">
               <span class="text-[0.65rem] font-bold text-text-subtle">最近快照</span>
@@ -327,7 +327,7 @@
               暂无快照。保存排序后会自动创建。
             </p>
             <div
-              v-for="snapshot in modStore.snapshots.slice(0, 8)"
+              v-for="snapshot in modStore.snapshots.slice(0, backupShowAll ? undefined : 8)"
               :key="snapshot.snapshot_id"
               class="mb-1 rounded-md border border-border-base bg-bg-muted px-2 py-1.5"
             >
@@ -343,10 +343,11 @@
               </div>
             </div>
             <button
+              v-if="modStore.snapshots.length > 8 || backupShowAll"
               type="button"
               class="mt-1 w-full rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
-              @click="ui.navigate('data')"
-            >全部快照 →</button>
+              @click="backupShowAll = !backupShowAll"
+            >{{ backupShowAll ? '收起' : `显示全部（${modStore.snapshots.length}）` }}</button>
           </template>
         </div>
 
@@ -380,6 +381,21 @@
               @click="onSave"
             >{{ modStore.isDirty ? '保存 *' : '保存' }}</button>
           </div>
+          <div class="mt-1.5 grid grid-cols-2 gap-1.5">
+            <!-- 只进不出:导入其他软件的排序(传输页折叠,docs/pages-spec.md §11) -->
+            <button
+              type="button"
+              class="rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              title="导入其他软件的排序清单（八格式自动识别,只进不出）"
+              @click="importOpen = true"
+            >导入清单</button>
+            <button
+              type="button"
+              class="rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              title="复制当前启用顺序为纯文本（对外仅此一种）"
+              @click="onCopyOrder"
+            >复制排序</button>
+          </div>
           <div class="mt-1.5 flex items-center gap-1">
             <span class="min-w-0 flex-1 text-center text-[0.6rem] text-text-subtle">保存前自动快照 · Ctrl+S</span>
             <button
@@ -407,6 +423,9 @@
         @click="item.run()"
       >{{ item.label }}</button>
     </div>
+
+    <!-- 导入清单浮层(只进不出) -->
+    <ImportOrderOverlay v-if="importOpen" @close="importOpen = false" />
   </div>
 </template>
 
@@ -417,9 +436,20 @@ import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
+import ImportOrderOverlay from '../components/ImportOrderOverlay.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
+
+// 「导入清单」浮层(传输页折叠的家)与备份页签「显示全部」
+const importOpen = ref(false)
+const backupShowAll = ref(false)
+
+async function onCopyOrder() {
+  // store.exportOrder 自行复制到剪贴板并提示;对外仅保留纯文本一种(只进不出)
+  const res = await modStore.exportOrder('text')
+  if (res?.error) toast.error(res.error.message)
+}
 
 const tabs = [
   { id: 'temp', label: '临时' },

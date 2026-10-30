@@ -4,6 +4,13 @@
       <TabButton v-for="tab in tabs" :key="tab.id" :active="active === tab.id" @click="active = tab.id">
         {{ tab.label }}
       </TabButton>
+      <!-- 残留扫描浮层(残留清理独立页折叠的家,docs/pages-spec.md §8) -->
+      <button
+        type="button"
+        class="ml-auto rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+        title="孤儿目录 / 重复包名 / 共存版本扫描与清理"
+        @click="residueOpen = true"
+      >残留扫描</button>
     </div>
 
     <div class="flex min-h-0 flex-1">
@@ -105,6 +112,21 @@
             <p class="mt-1 text-[0.6rem] leading-4 text-text-subtle">
               匿名登录下载工坊内容，多数可用，需登录的内容不行。导入会把内容搬进游戏 Workshop 目录并重新扫描。
             </p>
+            <!-- 模组 zip 导入(传输页折叠的家,docs/pages-spec.md §16) -->
+            <div class="mt-1.5 flex gap-1.5">
+              <input
+                v-model="zipPath"
+                type="text"
+                placeholder="模组 zip 完整路径"
+                class="min-w-0 flex-1 rounded-md border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+              />
+              <button
+                type="button"
+                class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                title="解压到本地 Mods 目录并重新扫描"
+                @click="onImportModZip"
+              >导入 zip</button>
+            </div>
           </div>
           <div class="flex-1 overflow-y-auto p-2">
             <p v-if="!workshopFiltered.length" class="p-4 text-center text-xs text-text-subtle">
@@ -333,12 +355,21 @@
                   class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-accent-cool hover:bg-bg-hover"
                   @click="modStore.openExternal(workshopUrl(selectedMod))"
                 >打开工坊页面</button>
+                <button
+                  type="button"
+                  class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                  title="打包模组目录为 zip 写入 data/exports/(备件用途)"
+                  @click="onExportModZip(selectedMod.packageId)"
+                >导出 zip</button>
               </div>
             </div>
           </template>
         </div>
       </aside>
     </div>
+
+    <!-- 残留扫描浮层 -->
+    <ResidueOverlay v-if="residueOpen" @close="residueOpen = false" />
   </div>
 </template>
 
@@ -348,11 +379,33 @@ import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
+import ResidueOverlay from '../components/ResidueOverlay.vue'
 import { useConfirmStore } from '../stores/confirm'
 
 const modStore = useModStore()
 const ui = useUiStore()
 const confirm = useConfirmStore()
+
+const residueOpen = ref(false)
+
+// ---- 模组 zip(传输页折叠迁入:导出在详情栏,导入在工坊 tab) ----
+const zipPath = ref('')
+
+async function onImportModZip() {
+  const path = zipPath.value.trim()
+  if (!path) {
+    toast.warning('请填写 zip 路径')
+    return
+  }
+  // store.importModZip 自行提示结果并刷新
+  await modStore.importModZip(path)
+}
+
+async function onExportModZip(packageId) {
+  const res = await modStore.exportModZip(packageId)
+  if (res?.ok) toast.success(`已导出：${res.path}（${formatSize(res.bytes)}）`)
+  else if (res?.error) toast.error(res.error.message)
+}
 
 const tabs = [
   { id: 'matrix', label: '库存矩阵' },

@@ -40,7 +40,7 @@
     <div class="flex min-h-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface">
       <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
         <span class="text-xs font-bold">最近快照</span>
-        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('data')">全部快照 →</button>
+        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('sorting')">全部快照 →</button>
       </div>
       <div class="flex-1 overflow-auto p-2">
         <div

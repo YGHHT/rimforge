@@ -41,21 +41,19 @@ import SortingPage from './pages/SortingPage.vue'
 import InventoryPage from './pages/InventoryPage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
 import UpdatesPage from './pages/UpdatesPage.vue'
-import DataPage from './pages/DataPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import RulesPage from './pages/RulesPage.vue'
 import WorkspacePage from './pages/WorkspacePage.vue'
 import FileSearchPage from './pages/FileSearchPage.vue'
-import ResiduePage from './pages/ResiduePage.vue'
 import SupplementPage from './pages/SupplementPage.vue'
 import TexturePage from './pages/TexturePage.vue'
-import TransferPage from './pages/TransferPage.vue'
 import GuidePage from './pages/GuidePage.vue'
 import ConflictResolver from './components/ConflictResolver.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
 
+// 11 页终态(16→11 折叠,docs/pages-spec.md §16):残留/传输/快照/数据/工具 独立页取消
 const PAGE_COMPONENTS = {
   workspace: WorkspacePage,
   sorting: SortingPage,
@@ -64,11 +62,8 @@ const PAGE_COMPONENTS = {
   diagnostics: DiagnosticsPage,
   updates: UpdatesPage,
   supplement: SupplementPage,
-  residue: ResiduePage,
   texture: TexturePage,
-  transfer: TransferPage,
   filesearch: FileSearchPage,
-  data: DataPage,
   settings: SettingsPage,
   guide: GuidePage,
 }

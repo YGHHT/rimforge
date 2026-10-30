@@ -1,22 +1,19 @@
 import { defineStore } from 'pinia'
 
 export const PAGES = [
-  // 管理
+  // 管理 4
   { id: 'workspace', label: '工作台', group: 'manage', icon: 'grid' },
   { id: 'sorting', label: '排序', group: 'manage', icon: 'sort' },
   { id: 'inventory', label: '模组', group: 'manage', icon: 'box' },
   { id: 'rules', label: '规则', group: 'manage', icon: 'scale' },
-  // 维护
+  // 维护 3
   { id: 'diagnostics', label: '诊断', group: 'maintain', icon: 'activity' },
   { id: 'updates', label: '更新', group: 'maintain', icon: 'refresh' },
   { id: 'supplement', label: '补全', group: 'maintain', icon: 'plug' },
-  { id: 'residue', label: '残留清理', group: 'maintain', icon: 'trash' },
-  // 实用
+  // 实用 2
   { id: 'texture', label: '贴图优化', group: 'utility', icon: 'image' },
   { id: 'filesearch', label: '文件搜索', group: 'utility', icon: 'search' },
-  { id: 'transfer', label: '传输', group: 'utility', icon: 'arrows' },
-  // 系统
-  { id: 'data', label: '快照', group: 'system', icon: 'database' },
+  // 系统 2
   { id: 'settings', label: '设置', group: 'system', icon: 'settings' },
   { id: 'guide', label: '引导', group: 'system', icon: 'compass' },
 ]
