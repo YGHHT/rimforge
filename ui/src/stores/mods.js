@@ -247,7 +247,9 @@ export const useModStore = defineStore('mods', {
         this.sortWarnings = Array.isArray(res.warnings) ? res.warnings : []
         const moved = res.sorted_ids.length
         const warnings = this.sortWarnings.length
-        toast.success(`自动排序完成：${moved} 个模组${warnings ? `，${warnings} 条警告` : ''}`)
+        const cycle = this.sortWarnings.find((item) => item.evidence)
+        const detail = cycle ? `，如 ${cycle.evidence}` : ''
+        toast.success(`自动排序完成：${moved} 个模组${warnings ? `，破环 ${warnings} 次${detail}` : ''}`, 'success', warnings ? 6000 : 3200)
       }
       return res
     },

@@ -365,3 +365,39 @@ def test_undo_plan_apply_roundtrip(tmp_path: Path) -> None:
     tools = [item["tool"] for item in audit.get("items", [])]
     assert any("confirm_plan" in tool for tool in tools)
     assert any("undo_plan_apply" in tool for tool in tools)
+
+
+def test_sorter_tier_zero_and_strategies() -> None:
+    """I 批:tier zero 恒最前;classic/edge-enhanced 接受并输出合法序。"""
+    from rimforge.core.models import EffectiveRules, Mod, ModSource
+    from rimforge.core.sorter import sort_mods
+
+    mods = {
+        pid: Mod(package_id=pid, name=pid, source=ModSource.LOCAL)
+        for pid in ("brrainz.harmony", "ludeon.rimworld", "test.content", "test.patcher")
+    }
+    rules = {pid: EffectiveRules(package_id=pid) for pid in mods}
+    for strategy in ("weighted-topological", "classic", "edge-enhanced"):
+        result = sort_mods(mods, rules, strategy=strategy)
+        assert set(result.sorted_ids[:2]) == {"brrainz.harmony", "ludeon.rimworld"}
+        assert result.sorted_ids[-1] in ("test.content", "test.patcher")
+
+    # tier_zero_extra 设置附加清单生效:patcher 进 tier0 段(组内按基础权重排位)
+    result = sort_mods(mods, rules, tier_zero_extra=["test.patcher"])
+    assert set(result.sorted_ids[:3]) == {"brrainz.harmony", "ludeon.rimworld", "test.patcher"}
+    assert result.sorted_ids[-1] == "test.content"
+
+    # 破环解释带环路径(MO2/RimCrow 可解释语义)
+    from rimforge.core.models import ModRule, RuleSource, RuleType
+
+    rules["test.content"] = EffectiveRules(
+        package_id="test.content",
+        rules=[ModRule(target_id="test.patcher", rule_type=RuleType.LOAD_AFTER, source=RuleSource.USER)],
+    )
+    rules["test.patcher"] = EffectiveRules(
+        package_id="test.patcher",
+        rules=[ModRule(target_id="test.content", rule_type=RuleType.LOAD_AFTER, source=RuleSource.USER)],
+    )
+    broken = sort_mods(mods, rules)
+    assert broken.warnings, "cycle should be broken and reported"
+    assert "->" in broken.warnings[0].to_issue().evidence

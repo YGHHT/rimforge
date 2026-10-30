@@ -137,11 +137,23 @@
             <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">默认排序策略（当前会话）</p>
             <select v-model="strategy" class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 text-xs text-text-main outline-none" @change="modStore.saveSetting('sort_strategy', strategy)">
               <option value="weighted-topological">加权拓扑（推荐，按权重 + 规则）</option>
+              <option value="classic">经典传播（约束同权,顺序靠基础权重）</option>
+              <option value="edge-enhanced">增强传播（按约束牵连面加权,RimCrow 语义）</option>
               <option value="alphabetical">字母序（仅调试用）</option>
             </select>
             <p class="mt-2 text-[0.65rem] leading-4 text-text-subtle">
               加权拓扑按核心 → 框架 → 库 → 内容的权重分层，叠加 loadAfter / loadBefore / force 规则；选择后立即保存并影响自动排序与 MCP 排序工具。
             </p>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">Tier zero 附加清单（逗号分隔 packageId,恒定最前置）</p>
+            <input
+              v-model="tierExtra"
+              placeholder="如 o21s.prepatcher,自定义框架包"
+              class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 text-xs text-text-main outline-none"
+              @change="modStore.saveSetting('tier_zero_extra', tierExtra)"
+            />
+            <p class="mt-1 text-[0.65rem] leading-4 text-text-subtle">Harmony / 原版本体与 DLC 已内置;此处只加清单之外的自定义框架模组。</p>
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="text-[0.65rem] leading-4 text-text-subtle">
@@ -244,11 +256,13 @@ onMounted(() => {
   applyPendingParams()
   modStore.loadSettings().then(() => {
     strategy.value = modStore.settings?.sort_strategy || 'weighted-topological'
+    tierExtra.value = modStore.settings?.tier_zero_extra || ''
   })
   refreshPaths()
 })
 
 const strategy = ref('weighted-topological')
+const tierExtra = ref('')
 
 const pathForm = reactive({ config_path: '', game_dir: '', mods_dir: '', workshop_dir: '' })
 const pathsInfo = computed(() => modStore.meta?.paths || {})

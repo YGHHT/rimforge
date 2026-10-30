@@ -470,6 +470,7 @@ class Bridge:
             plan_store=self.plans,
             user_rules=self._user_rule_lists(),
             rules_store=self.user_rules,
+            tier_zero_extra=self._tier_zero_extra,
         )
         register_write_tools(registry, write_context)
         return registry
@@ -802,12 +803,19 @@ class Bridge:
             return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
         return {"ok": True, "path": str(path)}
 
+    def _tier_zero_extra(self) -> list[str]:
+        """设置 tier_zero_extra(逗号分隔或列表)合并内置 tier zero 清单(R10)。"""
+        raw = self.get_setting("tier_zero_extra", "")
+        if isinstance(raw, list):
+            return [str(item).strip() for item in raw if str(item).strip()]
+        return [item.strip() for item in str(raw).split(",") if item.strip()]
+
     def auto_sort(self) -> dict[str, Any]:
         with self.lock:
             active_mods = {pid: self.domain_mods[pid] for pid in self.active_ids if pid in self.domain_mods}
             rules = self._merged_rules(active_mods)
         strategy = str(self.get_setting("sort_strategy", "weighted-topological"))
-        result = sort_mods(active_mods, rules, strategy=strategy)
+        result = sort_mods(active_mods, rules, strategy=strategy, tier_zero_extra=self._tier_zero_extra())
         payload = build_issues_payload(result)
         payload["before"] = list(self.active_ids)
         return payload

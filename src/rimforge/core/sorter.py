@@ -23,6 +23,21 @@ DEFAULT_BASE_WEIGHT = 500
 
 ORDERING_RULES = {RuleType.LOAD_AFTER, RuleType.LOAD_BEFORE, RuleType.FORCE_AFTER, RuleType.FORCE_BEFORE}
 
+# Tier zero(R10):框架层模组恒定最前置。内置清单对齐 RimSort KNOWN_TIER_ZERO_MODS 语义;
+# Community-Rules-Database 无 tier 字段(已核对),额外清单走设置 tier_zero_extra(逗号分隔)。
+KNOWN_TIER_ZERO_MODS = frozenset(
+    {
+        "brrainz.harmony",
+        "ludeon.rimworld",
+        "ludeon.rimworld.royalty",
+        "ludeon.rimworld.ideology",
+        "ludeon.rimworld.biotech",
+        "ludeon.rimworld.anomaly",
+        "ludeon.rimworld.odyssey",
+        "o21s.prepatcher",
+    }
+)
+
 
 @dataclass(slots=True)
 class SortWarning:
@@ -206,23 +221,65 @@ def _weighted_kahn(
     return ordered
 
 
+def _propagation_sizes(edges: dict[tuple[str, str], _WeightedEdge]) -> dict[str, int]:
+    """每个节点的传递闭包大小(沿边可达的下游数量)。"""
+    children: dict[str, set[str]] = {}
+    for src, dst in edges:
+        children.setdefault(src, set()).add(dst)
+    sizes: dict[str, int] = {}
+
+    def closure_size(node: str, seen: set[str]) -> int:
+        if node in sizes:
+            return sizes[node]
+        if node in seen:
+            return 0
+        seen.add(node)
+        total = 0
+        for child in children.get(node, ()):
+            total += 1 + closure_size(child, seen)
+        seen.discard(node)
+        sizes[node] = total
+        return total
+
+    for node in list(children):
+        closure_size(node, set())
+    return sizes
+
+
 def sort_mods(
     mods: dict[str, Mod],
     rules: dict[str, EffectiveRules],
     strategy: str = "weighted-topological",
+    tier_zero_extra: list[str] | None = None,
 ) -> SortResult:
     """Sort the given mods.
 
     ``mods`` maps normalized package id -> record; ``rules`` maps the same id
     space to the merged effective rules.
     """
-    if strategy not in {"weighted-topological", "alphabetical"}:
+    if strategy not in {"weighted-topological", "alphabetical", "classic", "edge-enhanced"}:
         raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"unknown strategy: {strategy}")
 
     if strategy == "alphabetical":
         return SortResult(sorted_ids=sorted(mods), strategy=strategy)
 
+    tier_zero = {
+        pid
+        for pid in mods
+        if pid in KNOWN_TIER_ZERO_MODS
+        or pid.lower() in {item.lower() for item in (tier_zero_extra or [])}
+    }
     edges = _build_edges(mods, rules)
+    if strategy == "classic":
+        # RimCrow classic:约束同权传播,顺序只由 tier/绝对规则/基础权重决定
+        for edge in edges:
+            edges[edge] = _WeightedEdge(1, edges[edge].rule)
+    elif strategy == "edge-enhanced":
+        # RimCrow edge-enhanced(简化移植):边权叠加 head 的传递闭包大小——
+        # 牵连越广的约束越硬,破环时优先保留
+        closure = _propagation_sizes(edges)
+        for edge, weighted in list(edges.items()):
+            edges[edge] = _WeightedEdge(weighted.weight + closure.get(edge[0], 0), weighted.rule)
     warnings = _break_cycles(edges)
     top, bottom, remaining = _absolute_order(mods, rules)
     base_rank = {
@@ -231,11 +288,13 @@ def sort_mods(
         else DEFAULT_BASE_WEIGHT
         for package_id in mods
     }
-    middle = _weighted_kahn(remaining, edges, base_rank)
-    top_sorted = _weighted_kahn(set(top), edges, base_rank) if top else []
+    middle = remaining - tier_zero
+    top_zero = _weighted_kahn(tier_zero, edges, base_rank) if tier_zero else []
+    middle_sorted = _weighted_kahn(middle, edges, base_rank)
+    top_sorted = _weighted_kahn(set(top) - tier_zero, edges, base_rank) if top else []
     bottom_sorted = _weighted_kahn(set(bottom), edges, base_rank) if bottom else []
     return SortResult(
-        sorted_ids=[*top_sorted, *middle, *bottom_sorted],
+        sorted_ids=[*top_zero, *top_sorted, *middle_sorted, *bottom_sorted],
         warnings=warnings,
         strategy=strategy,
     )

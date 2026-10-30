@@ -56,6 +56,7 @@ class WriteContext:
         plan_store: PlanStore | None = None,
         user_rules: dict[str, list[ModRule]] | None = None,
         rules_store: Any | None = None,
+        tier_zero_extra: Any | None = None,
     ) -> None:
         self.mods = mods
         self.store = store
@@ -63,6 +64,7 @@ class WriteContext:
         self.plan_store = plan_store or PlanStore()
         self.user_rules = user_rules or {}
         self.rules_store = rules_store
+        self.tier_zero_extra = tier_zero_extra
 
     def merged_rules(
         self,
@@ -167,7 +169,11 @@ def register_write_tools(registry: Any, context: WriteContext) -> None:
             # constraints-only: inject constraints, internal sorter does the sort (BMS)
             active_mods = {pid: context.mods[pid] for pid in before}
             rules = context.merged_rules(active_mods, extra=extra_rules)
-            result = sort_mods(active_mods, rules, strategy=strategy)
+            tier_extra_fn = getattr(context, "tier_zero_extra", None)
+            result = sort_mods(
+                active_mods, rules, strategy=strategy,
+                tier_zero_extra=tier_extra_fn() if tier_extra_fn else None,
+            )
             after = list(result.sorted_ids)
 
         if unknown_ids:
