@@ -43,6 +43,8 @@
 
     <!-- AI 卡:三行 = MCP 状态 / 待确认计划 / 审计一行(§7.6 数据同源) -->
     <div
+      data-tour="workspace-ai-card"
+      data-explanation="AI 排序卡:MCP 状态、待确认草稿数与审计摘要。外部 AI 交卷后这里会亮,点「去排序页确认」处理"
       class="rounded-md border p-3"
       :class="pendingPlans.length ? 'border-accent-primary/60 bg-accent-primary/10' : 'border-border-base bg-bg-surface'"
     >

@@ -2,6 +2,8 @@
   <!-- AI 待确认横幅:有草稿才出现,永不进主布局(§7.1);多草稿 = 计数横幅 + 列表浮层 -->
   <div
     v-if="plans.length && !stale"
+    data-tour="plan-banner"
+    data-explanation="AI 待确认横幅:查看明细、应用(两段式防覆盖手动改动)或忽略;成功后 toast 可撤销"
     class="flex items-center gap-2 rounded-md border border-accent-primary/50 bg-accent-primary/10 px-3 py-1.5"
   >
     <span class="text-xs font-bold">待确认 {{ plans.length }} 个 AI 草稿</span>

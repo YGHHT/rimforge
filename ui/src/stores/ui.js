@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { TUTORIALS } from '../lib/tutorials'
 
 export const PAGES = [
   // 管理 4
@@ -88,6 +89,10 @@ export const useUiStore = defineStore('ui', {
     diagnosticsTab: 'log',
     // 深链机制(§0):navigate(page, {tab, focus}),目标页 takePendingParams 一次性消费
     pendingParams: null,
+    // 教程状态机(§14):{ name, step, status: idle|running|paused|waiting, origin }
+    tutorial: { name: null, step: 0, status: 'idle', origin: null },
+    // 「这是什么」说明模式(与 TourOverlay/HelpOverlay 全局互斥)
+    explainMode: false,
     // toast 撤销用计划计数缓存(工作台 AI 卡与排序页横幅共用拉取)
     pendingPlanCount: 0,
   }),
@@ -113,6 +118,71 @@ export const useUiStore = defineStore('ui', {
       const params = this.pendingParams
       this.pendingParams = null
       return params
+    },
+
+    // ---- 教程库(§14) ----
+    tutorialRecord() {
+      try {
+        return JSON.parse(localStorage.getItem('rimforge.tutorial.done') || '{}')
+      } catch {
+        return {}
+      }
+    },
+    tutorialOrigin() {
+      try {
+        return localStorage.getItem('rimforge.tutorial.origin') || null
+      } catch {
+        return null
+      }
+    },
+    startTutorial(name) {
+      if (!TUTORIALS[name]) return false
+      // 互斥:一次一个;切换静默中断当前,不覆盖完成标记
+      this.explainMode = false
+      const record = this.tutorialRecord()
+      const origin = this.tutorialOrigin()
+      let step = 0
+      if (name === 'firststeps') {
+        // 步骤 0 只在从未选择过来源时出现;重播且已选过 → 从步骤 1
+        if (record.firststeps || origin) step = 1
+      }
+      this.tutorial = { name, step, status: 'running', origin }
+      return true
+    },
+    // 首启触发:路径已接入才弹;FirstRunSetup 打开时不弹
+    checkFirstSteps() {
+      const record = this.tutorialRecord()
+      if (record.firststeps) return false
+      if (this.firstRunOpen) return false
+      if (this.tutorial.status === 'running') return false
+      return this.startTutorial('firststeps')
+    },
+    setTutorialStep(step) {
+      this.tutorial.step = step
+    },
+    setTutorialStatus(status) {
+      this.tutorial.status = status
+    },
+    setTutorialOrigin(origin) {
+      this.tutorial.origin = origin
+      try {
+        localStorage.setItem('rimforge.tutorial.origin', origin || '')
+      } catch {
+        /* ignore */
+      }
+    },
+    finishTutorial(mark) {
+      const name = this.tutorial.name
+      if (name) {
+        const record = this.tutorialRecord()
+        record[name] = mark // 'done' | 'skipped'
+        try {
+          localStorage.setItem('rimforge.tutorial.done', JSON.stringify(record))
+        } catch {
+          /* ignore */
+        }
+      }
+      this.tutorial = { name: null, step: 0, status: 'idle', origin: this.tutorial.origin }
     },
     locateMod(packageId) {
       this.selectedModId = packageId

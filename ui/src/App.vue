@@ -9,6 +9,7 @@
       <AppFooter class="mt-1" />
     </div>
     <AppToasts />
+    <TourOverlay />
     <CommandPalette v-model:open="ui.paletteOpen" />
     <DiffOverlay v-model:open="ui.diffOpen" />
     <IssuesOverlay v-model:open="ui.issuesOpen" />
@@ -37,6 +38,7 @@ import IssuesOverlay from './components/IssuesOverlay.vue'
 import HelpOverlay from './components/HelpOverlay.vue'
 import RulesOverlay from './components/RulesOverlay.vue'
 import FirstRunSetup from './components/FirstRunSetup.vue'
+import TourOverlay from './components/TourOverlay.vue'
 import SortingPage from './pages/SortingPage.vue'
 import InventoryPage from './pages/InventoryPage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
@@ -69,6 +71,28 @@ const PAGE_COMPONENTS = {
 }
 
 const activePageComponent = computed(() => PAGE_COMPONENTS[ui.activePage] || SortingPage)
+
+function onExplainKeydown(event) {
+  if (event.key === 'Escape' && ui.explainMode) {
+    ui.explainMode = false
+  }
+}
+
+function onExplainClick(event) {
+  if (!ui.explainMode) return
+  const target = event.target.closest('[data-explanation]')
+  if (!target) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  // 解释浮泡:随元素定位,点别处继续;全局一次一个(直接覆盖)
+  document.getElementById('explain-bubble')?.remove()
+  const rect = target.getBoundingClientRect()
+  const bubble = document.createElement('div')
+  bubble.id = 'explain-bubble'
+  bubble.textContent = target.getAttribute('data-explanation') || '(无说明)'
+  bubble.style.cssText = `position:fixed;z-index:70;max-width:320px;left:${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px;top:${Math.min(rect.bottom + 6, window.innerHeight - 90)}px;background:#1f2937;color:#e5e7eb;border:1px solid #4b5563;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.4;box-shadow:0 8px 20px rgba(0,0,0,.4)`
+  document.body.appendChild(bubble)
+}
 
 function onKeydown(event) {
   if (event.key === 'F1') {
@@ -129,6 +153,11 @@ onMounted(() => {
   })
   // 首次安装：未检测到游戏时自动弹出路径配置（主页）
   modStore.loadMeta().then(() => {
+    if (modStore.isLive) {
+      // 路径已接入 → 首启无记录则弹 firststeps(§14 触发链)
+      setTimeout(() => ui.checkFirstSteps(), 600)
+      return
+    }
     if (!modStore.isLive && !modStore.isScanning) {
       // 延迟一帧，确保 SortingPage 的 loadWorkspace 已触发
       setTimeout(() => {
@@ -136,6 +165,16 @@ onMounted(() => {
       }, 300)
     }
   })
+  // FirstRunSetup 成功关闭的瞬间 → 立即 checkFirstSteps(§14:第一晚就有引导,不用重启)
+  watch(
+    () => ui.firstRunOpen,
+    (open, previous) => {
+      if (previous && !open && modStore.isLive) setTimeout(() => ui.checkFirstSteps(), 400)
+    }
+  )
+  // 「这是什么」:Esc 退出;捕获点击解释 data-explanation 控件
+  window.addEventListener('keydown', onExplainKeydown, true)
+  window.addEventListener('click', onExplainClick, true)
 })
 
 watch(

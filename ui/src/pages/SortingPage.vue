@@ -185,7 +185,7 @@
             >{{ chip.label }}</button>
           </div>
         </div>
-        <div class="flex-1 overflow-y-auto">
+        <div data-tour="sorting-active-list" data-explanation="启用列表:当前游戏加载顺序。拖拽跨栏调序,插入线决定落点;右键更多操作" class="flex-1 overflow-y-auto">
           <div v-if="isEmpty && !modStore.isScanning" class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
             <p class="text-sm font-bold text-text-main">未检测到游戏</p>
             <p class="max-w-[320px] text-xs leading-4 text-text-subtle">请先配置 RimWorld 游戏目录，RimForge 会自动扫描模组与 ModsConfig.xml。</p>
@@ -379,6 +379,8 @@
               type="button"
               class="rounded-md bg-accent-primary/90 px-2 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
               @click="onAutoSort"
+              data-tour="sorting-autosort"
+              data-explanation="自动排序:按规则 + tier 分层一键排;破环时 toast 会给出解释"
             >自动排序</button>
             <button
               type="button"
@@ -462,6 +464,7 @@ const backupShowAll = ref(false)
 
 // AI 草稿行内 badge:changes[] 里所有 package_id 都标(不分 op 不分栏,拖拽热区不变)
 const aiTouched = computed(() => modStore.planTouchedIds())
+const detailAlternatives = ref([])
 
 async function onCopyOrder() {
   // store.exportOrder 自行复制到剪贴板并提示;对外仅保留纯文本一种(只进不出)
@@ -688,6 +691,7 @@ async function loadPreview(packageId) {
   selectedPreview.value = modStore.thumbnails[packageId] || ''
   if (!selectedPreview.value) {
     const res = await modStore.getModPreview(packageId)
+    detailAlternatives.value = res?.alternatives || []
     if (res?.url) selectedPreview.value = res.url
     else if (res?.data_url) selectedPreview.value = res.data_url
   }

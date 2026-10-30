@@ -29,6 +29,8 @@
         <button
           v-for="item in group.items"
           :key="item.id"
+          :data-tour="`sidebar-${item.id}`"
+          :data-explanation="`侧栏导航:跳转到${t(`nav.${item.id}`)}页(Ctrl+1..9 快捷)`"
           type="button"
           class="group relative flex w-full items-center gap-2 rounded-md px-2 py-[5px] text-xs font-medium"
           :title="shortcutOf[item.id] ? `${t(`nav.${item.id}`)} · ${shortcutOf[item.id]}` : t(`nav.${item.id}`)"

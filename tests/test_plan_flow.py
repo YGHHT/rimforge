@@ -476,3 +476,19 @@ def test_create_fix_plan_transitive_enable(tmp_path: Path) -> None:
     applied = bridge.confirm_plan(res["plan"]["plan_id"])
     assert applied["applied"] is True
     assert set(bridge.active_ids) == {"test.alpha", "test.lib"}
+
+
+def test_mod_alternatives(tmp_path: Path) -> None:
+    """K 批:use_this_instead 命中 → 独立小卡数据;未加载/无命中 = 空(诚实)。"""
+    bridge = bridge_mod.Bridge(data_root=tmp_path)
+    # 没装库 → 空
+    assert bridge._mod_alternatives("test.anything") == []
+    # 手工放一个库文件 → 多候选拿到 name/workshop_id
+    db_dir = tmp_path / "data" / "dbs" / "use_this_instead"
+    db_dir.mkdir(parents=True)
+    (db_dir / "data.json").write_text(
+        '{"test.oldmod": {"suggestions": [{"name": "New Mod", "steamId": "12345"}]}}',
+        encoding="utf-8",
+    )
+    items = bridge._mod_alternatives("test.oldmod")
+    assert items == [{"name": "New Mod", "workshop_id": "12345", "url": ""}]

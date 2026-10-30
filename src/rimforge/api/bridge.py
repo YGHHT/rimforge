@@ -1387,11 +1387,48 @@ class Bridge:
                 break
             else:
                 result = {"ok": False, "note": "无预览图"}
+        # use-this-instead 替代建议(K 批):独立小卡数据,不进诊断 Issue(§7.2 出口边界)
+        alternatives = self._mod_alternatives(package_id)
+        if alternatives:
+            result["alternatives"] = alternatives
         with self.lock:
             if not hasattr(self, "_preview_cache"):
                 self._preview_cache = {}
             self._preview_cache[package_id] = result
         return result
+
+    def _mod_alternatives(self, package_id: str) -> list[dict[str, Any]]:
+        """use_this_instead 库命中该包时的替代建议(多候选);DB 未加载/无命中 = 空。"""
+        try:
+            entry = self.external_dbs.get("use_this_instead").entries_for(package_id)
+        except RimForgeError:
+            return []
+        if not isinstance(entry, dict) or not entry:
+            return []
+        candidates = entry.get("suggestions") or entry.get("alternatives") or [entry]
+        if not isinstance(candidates, list):
+            candidates = [candidates]
+        items: list[dict[str, Any]] = []
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            name = str(
+                candidate.get("name")
+                or candidate.get("ModName")
+                or candidate.get("packageId")
+                or ""
+            ).strip()
+            if not name:
+                continue
+            workshop_id = str(
+                candidate.get("steamId")
+                or candidate.get("publishedfileid")
+                or candidate.get("workshopId")
+                or ""
+            ).strip()
+            url = str(candidate.get("url") or candidate.get("steamUrl") or "").strip()
+            items.append({"name": name, "workshop_id": workshop_id, "url": url})
+        return items
 
     def get_search_ignore(self) -> dict[str, Any]:
         """忽略规则配置(data/search_ignore.json 字符串数组;不存在 = 空)。"""

@@ -124,7 +124,7 @@
         <p v-else class="p-4 text-center text-xs text-text-subtle">该来源暂无规则（待社区规则库接入）。</p>
       </div>
       <!-- 冲突面板 -->
-      <div v-if="conflicts.length" class="max-h-44 overflow-auto border-t border-border-base p-2">
+      <div v-if="conflicts.length" data-tour="rules-conflicts" data-explanation="规则冲突面板:两层规则互相矛盾时列在这里;点「刷新」重算" class="max-h-44 overflow-auto border-t border-border-base p-2">
         <div class="mb-1 flex items-center gap-2">
           <span class="text-[0.65rem] font-bold text-accent-danger">规则冲突（{{ conflicts.length }}）</span>
           <button class="ml-auto rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] hover:bg-bg-hover" @click="modStore.loadRuleConflicts()">刷新</button>

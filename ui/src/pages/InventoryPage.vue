@@ -306,6 +306,27 @@
                 <div class="flex"><dt class="w-14 shrink-0 text-text-subtle">路径</dt><dd class="min-w-0 break-all font-mono text-[0.6rem]" :title="selectedMod.path">{{ selectedMod.path || '—' }}</dd></div>
               </dl>
 
+              <!-- use-this-instead 替代卡(有建议才显示,条件显示) -->
+              <div v-if="alternatives.length" class="mt-3 rounded-md border border-accent-cool/40 bg-accent-cool/5 p-2">
+                <p class="mb-1 text-[0.65rem] font-bold text-accent-cool">替代建议(Use This Instead)</p>
+                <div v-for="(alt, index) in alternatives" :key="index" class="mb-1 flex items-center gap-2 text-[0.65rem] last:mb-0">
+                  <span class="min-w-0 flex-1 truncate">{{ alt.name }}</span>
+                  <span v-if="altInstalled(alt)" class="shrink-0 rounded bg-accent-success/15 px-1 text-[0.6rem] text-accent-success">已装</span>
+                  <button
+                    v-if="altInstalled(alt)"
+                    type="button"
+                    class="shrink-0 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] hover:bg-bg-hover"
+                    @click="ui.locateMod(alt.name)"
+                  >定位</button>
+                  <button
+                    v-else-if="alt.workshop_id || alt.url"
+                    type="button"
+                    class="shrink-0 rounded bg-bg-inset px-1.5 py-0.5 text-[0.6rem] text-accent-cool hover:bg-bg-hover"
+                    @click="openAlt(alt)"
+                  >去工坊安装</button>
+                </div>
+              </div>
+
               <div class="mt-3">
                 <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">依赖（{{ selectedMod.dependencies?.length || 0 }}）</p>
                 <p v-if="!selectedMod.dependencies?.length" class="text-text-subtle">无</p>
@@ -517,7 +538,24 @@ watch(selectedMod, async (mod) => {
   previewLoading.value = false
   if (res?.ok && res.data_url) previewUrl.value = res.data_url
   else previewNote.value = res?.note || '无预览图'
+  // use-this-instead 替代建议(独立小卡,不进诊断 Issue;§3 拍板)
+  alternatives.value = res?.alternatives || []
 })
+
+const alternatives = ref([])
+
+function altInstalled(alt) {
+  const pid = (alt.name || '').toLowerCase()
+  return !!pid && [...modStore.activeMods, ...modStore.inactiveMods].some(
+    (mod) => mod.packageId.toLowerCase() === pid || (alt.workshop_id && String(mod.workshopId || '') === alt.workshop_id)
+  )
+}
+
+function openAlt(alt) {
+  const url = alt.url || (alt.workshop_id ? `https://steamcommunity.com/sharedfiles/filedetails/?id=${alt.workshop_id}` : '')
+  if (url) void modStore.openExternal(url)
+  else toast.info('该替代没有可用链接')
+}
 
 async function saveUserData() {
   if (!selectedMod.value) return
