@@ -40,6 +40,45 @@
             />
             {{ t('settings.general.autoScan') }}
           </label>
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <div class="flex items-center gap-2">
+              <input
+                type="checkbox"
+                class="accent-accent-primary"
+                :checked="!!mpStatus.feature_enabled"
+                @change="toggleMultiplayer($event)"
+              />
+              <span class="font-bold text-text-dim">多人联机兼容检测</span>
+              <span class="rounded bg-bg-active px-1 text-[0.6rem] text-text-subtle">
+                官方表 {{ mpStatus.official_entries ?? 0 }} 条 · 补丁声明 {{ mpStatus.source_ids ?? 0 }}
+              </span>
+              <button
+                type="button"
+                class="ml-auto flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                :disabled="mpUpdating"
+                title="下载官方兼容表 + 扫描 Multiplayer-Compatibility 源码声明"
+                @click="updateMultiplayer"
+              >{{ mpUpdating ? '更新中…' : '更新兼容表' }}</button>
+            </div>
+            <p class="mt-1.5 text-[0.6rem] leading-4 text-text-subtle">
+              对接 RimWorld Multiplayer 官方兼容表;仅当已安装 Multiplayer 模组时,列表会给模组标联机可用性徽标。不联机的玩家保持关闭即可。
+            </p>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <div class="flex items-center gap-2">
+              <input
+                type="checkbox"
+                class="accent-accent-primary"
+                :checked="!!modStore.settings?.language_packs_follow_targets"
+                @change="toggleLpFollow($event)"
+              />
+              <span class="font-bold text-text-dim">语言包自动贴边</span>
+              <span class="rounded bg-bg-active px-1 text-[0.6rem] text-text-subtle">已识别 {{ lpPackCount }} 个语言包</span>
+            </div>
+            <p class="mt-1.5 text-[0.6rem] leading-4 text-text-subtle">
+              自动排序后把翻译语言包移到其翻译目标模组之后（RimCrow language_packs_follow_targets 语义）；只在置信度足够且不破坏现有约束时移动。语言包识别与徽标始终开启。
+            </p>
+          </div>
         </div>
 
         <!-- 外观 -->
@@ -81,8 +120,24 @@
             </div>
             <p class="mt-2 text-[0.6rem] text-text-subtle">实时生效；深色为默认，赛博主题致敬 RimCrow 配色。</p>
           </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">界面密度</p>
+            <div class="flex gap-1">
+              <button
+                v-for="option in densityOptions"
+                :key="option.value"
+                type="button"
+                class="rounded-md px-2.5 py-1.5 text-[0.68rem] font-bold"
+                :class="ui.density === option.value
+                  ? 'bg-accent-primary/15 text-accent-primary'
+                  : 'bg-bg-inset text-text-dim hover:bg-bg-hover hover:text-text-main'"
+                @click="ui.setDensity(option.value)"
+              >{{ option.label }}</button>
+              <span class="ml-2 self-center text-[0.65rem] text-text-subtle">实时生效，重启后保持</span>
+            </div>
+          </div>
           <p class="rounded-md border border-border-base bg-bg-muted p-3 text-[0.65rem] leading-4 text-text-subtle">
-            界面遵循扁平实心面板风格：无装饰动画、无玻璃拟态、五色语义色板。密度调节待接入。
+            界面遵循扁平实心面板风格：无装饰动画、无玻璃拟态、五色语义色板。字号与密度均实时生效。
           </p>
         </div>
 
@@ -116,14 +171,14 @@
             <div class="flex items-center gap-1.5">
               <button
                 type="button"
-                class="rounded-md bg-accent-primary/90 px-2.5 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
+                class="flex items-center gap-1 rounded-md bg-accent-primary/90 px-2.5 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
                 @click="savePaths"
-              >保存并重新检测</button>
+              ><AppIcon name="save" :size="12" />保存并重新检测</button>
               <button
                 type="button"
-                class="rounded-md bg-bg-inset px-2.5 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                 @click="autoDetect"
-              >恢复自动检测</button>
+              ><AppIcon name="refresh" :size="12" />恢复自动检测</button>
             </div>
             <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">
               只填「游戏目录」即可：Mods / 工坊目录会自动推导；未填 ModsConfig.xml 时默认使用安装目录下 <span class="font-mono">data/ModsConfig.xml</span>。
@@ -185,9 +240,9 @@
               <span class="rounded px-1 text-[0.6rem]" :class="modStore.settings?.debug ? 'bg-accent-warn/15 text-accent-warn' : 'bg-bg-active text-text-subtle'">{{ modStore.settings?.debug ? '调试状态运行中' : '未开启' }}</span>
               <button
                 type="button"
-                class="ml-auto rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                class="ml-auto flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
                 @click="modStore.openDebugFolder()"
-              >打开调试文件夹</button>
+              ><AppIcon name="folder-open" :size="11" />打开调试文件夹</button>
             </div>
             <p class="mt-1.5 text-[0.6rem] leading-4 text-text-subtle">
               正常运行之上叠加所有调试内容，实时生效：真实游戏接入、模组、排序、MCP 一切照常，额外并入外部调试日志与详细日志（data/logs/rimforge.log）；关闭后仅移除调试内容。
@@ -204,8 +259,8 @@
             <button
               type="button"
               disabled
-              class="mt-2 cursor-not-allowed rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-disabled"
-            >检查更新</button>
+              class="mt-2 flex cursor-not-allowed items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-disabled"
+            ><AppIcon name="refresh" :size="12" />检查更新</button>
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="text-sm font-bold text-text-main">RimForge <span class="font-mono text-[0.65rem] text-text-subtle">v{{ modStore.meta?.version || '0.1.0' }}</span></p>
@@ -229,9 +284,12 @@
 import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
+import { call } from '../lib/bridge'
+import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import McpSettings from '../components/McpSettings.vue'
 import InstancesPanel from '../components/InstancesPanel.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 // 深链消费(§0):navigate('settings', {tab}) → 先切页后传参,一次性消费
 function applyPendingParams() {
@@ -259,6 +317,8 @@ onMounted(() => {
     tierExtra.value = modStore.settings?.tier_zero_extra || ''
   })
   refreshPaths()
+  void loadMultiplayerStatus()
+  void loadLanguagePackStatus()
 })
 
 const strategy = ref('weighted-topological')
@@ -321,4 +381,47 @@ const themeOptions = [
   { id: 'light', label: '浅色', colors: ['#f6f7f9', '#c4711f', '#1a7f37'] },
   { id: 'cyber', label: '赛博', colors: ['#0f172a', '#06b6d4', '#10b981'] },
 ]
+
+const densityOptions = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'relaxed', label: '宽松' },
+]
+
+// ---- 多人联机兼容检测(默认关;数据在 bridge.multiplayer) ----
+const mpStatus = ref({})
+const mpUpdating = ref(false)
+
+async function loadMultiplayerStatus() {
+  const res = await call('multiplayer_status')
+  if (res?.ok) mpStatus.value = res
+}
+
+async function toggleMultiplayer(event) {
+  const res = await call('multiplayer_set_enabled', !!event.target.checked)
+  if (res?.ok) mpStatus.value = res
+}
+
+async function updateMultiplayer() {
+  mpUpdating.value = true
+  const res = await call('multiplayer_update')
+  mpUpdating.value = false
+  if (res?.ok) {
+    mpStatus.value = res
+    toast.success(`兼容表已更新:官方 ${res.official_entries ?? 0} 条 / 补丁声明 ${res.source_ids ?? 0}`)
+  } else if (res?.error) toast.error(res.error.message)
+}
+
+// ---- 翻译语言包(识别常开;贴边为可选排序后处理) ----
+const lpPackCount = ref(0)
+
+async function loadLanguagePackStatus() {
+  const res = await call('language_packs_list')
+  lpPackCount.value = res?.count ?? 0
+}
+
+async function toggleLpFollow(event) {
+  await modStore.saveSetting('language_packs_follow_targets', !!event.target.checked)
+  void loadLanguagePackStatus()
+}
 </script>

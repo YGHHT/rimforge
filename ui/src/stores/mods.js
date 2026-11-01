@@ -249,7 +249,12 @@ export const useModStore = defineStore('mods', {
         const warnings = this.sortWarnings.length
         const cycle = this.sortWarnings.find((item) => item.evidence)
         const detail = cycle ? `，如 ${cycle.evidence}` : ''
-        toast.success(`自动排序完成：${moved} 个模组${warnings ? `，破环 ${warnings} 次${detail}` : ''}`, 'success', warnings ? 6000 : 3200)
+        const lpMoved = Array.isArray(res.language_packs_moved) ? res.language_packs_moved.length : 0
+        toast.success(
+          `自动排序完成：${moved} 个模组${warnings ? `，破环 ${warnings} 次${detail}` : ''}${lpMoved ? `，语言包贴边 ${lpMoved}` : ''}`,
+          'success',
+          warnings ? 6000 : 3200,
+        )
       }
       return res
     },
@@ -561,9 +566,6 @@ export const useModStore = defineStore('mods', {
     },
     async textureMetrics() {
       return call('texture_metrics')
-    },
-    async optimizeTextures(packageId) {
-      return call('optimize_textures', packageId)
     },
     async modSettingsInfo() {
       return call('mod_settings_info')

@@ -26,6 +26,7 @@ class Mod(BaseModel):
     name: str
     author: str = ""
     version: str = ""
+    description: str = ""
     source: ModSource = ModSource.LOCAL
     path: Path | None = None
     preview_path: str = ""

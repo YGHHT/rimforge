@@ -33,6 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from .. import __version__
 from ..core.diagnosis import diagnose_load_order
 from ..core.errors import ErrorCode, RimForgeError
 from ..core.models import EffectiveRules, Mod, ModRule, ModSource, RuleSource, RuleType
@@ -42,8 +43,15 @@ from ..core.rules_conflicts import detect_rule_conflicts
 from ..core.sorter import build_issues_payload, sort_mods
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
 from ..services import instance_ops
+from ..services.alias_drafts import AliasDraftStore
 from ..services.audit import AuditStore
 from ..services.collections import CollectionMod, CollectionStore
+from ..services.db_builder import (
+    build_from_installed,
+    compare_databases,
+    load_database_file,
+    merge_databases,
+)
 from ..services.error_history import ErrorHistoryStore
 from ..services.external_dbs import ExternalDbManager
 from ..services.file_search import search_mod_content
@@ -51,6 +59,7 @@ from ..services.game_paths import GamePaths
 from ..services.game_paths import detect as detect_game_paths
 from ..services.git_source import GitSourceService
 from ..services.groups import GroupStore
+from ..services.language_packs import LanguagePackService, tighten_language_packs
 from ..services.load_order import LoadOrderStore, read_mods_config, version_token, write_mods_config
 from ..services.load_order_formats import export_load_order as export_order_text
 from ..services.load_order_formats import import_load_order as import_order_text
@@ -63,6 +72,7 @@ from ..services.logs import (
     summarize_errors,
 )
 from ..services.mods_scan import scan_mods
+from ..services.multiplayer_compat import MultiplayerCompatService
 from ..services.profiles import InstanceStore
 from ..services.rentry import share_text
 from ..services.residue import scan_residue
@@ -72,6 +82,7 @@ from ..services.share_code import encode as encode_share_code
 from ..services.snapshots import SnapshotService
 from ..services.steam_web import compare_updates, query_published_files
 from ..services.steamcmd import SteamCmdService
+from ..services.texture_pipeline import TexturePipeline, sanitize_options
 from ..services.user_data import UserDataStore
 from ..services.user_rules import UserRulesStore
 from ..tools.read import ReadContext, register_read_tools
@@ -163,6 +174,10 @@ class Bridge:
         self.external_dbs = ExternalDbManager(self.root / "data")
         self.git_sources = GitSourceService(self.root / "data" / "mod_sources.json", self.paths.mods_dir if self.paths else None)
         self.steamcmd = SteamCmdService(self.root / "data")
+        self.texture = TexturePipeline(self.root / "data")
+        self.multiplayer = MultiplayerCompatService(self.root / "data")
+        self.language_packs = LanguagePackService(self.root / "data")
+        self.alias_drafts = AliasDraftStore()
         self._log_tails: dict[str, LogTail] = {}
         self.log_paths: dict[str, Path] = {}
         self._debug_log_names: set[str] = set()
@@ -486,6 +501,8 @@ class Bridge:
             rules_db=self.rules_db,
             user_data=self.user_data,
             groups=self.groups,
+            texture=self.texture,
+            language_packs=self.language_packs,
         )
         register_read_tools(registry, read_context)
         write_context = WriteContext(
@@ -496,6 +513,7 @@ class Bridge:
             user_rules=self._user_rule_lists(),
             rules_store=self.user_rules,
             tier_zero_extra=self._tier_zero_extra,
+            alias_drafts=self.alias_drafts,
         )
         register_write_tools(registry, write_context)
         return registry
@@ -505,7 +523,7 @@ class Bridge:
     def get_meta(self) -> dict[str, Any]:
         """Frontend bootstraps from this once."""
         return {
-            "version": "0.1.0",
+            "version": __version__,
             "mode": self.mode,
             "scan_state": self.scan_state,
             "mcp": self.mcp_status(),
@@ -636,14 +654,195 @@ class Bridge:
         with self.lock:
             self._set_active(resolved)
 
+    def _game_process_running(self) -> bool:
+        """Windows tasklist 检测 RimWorld 进程(非 Windows / 未配置路径恒 False)。"""
+        if os.name != "nt" or self.paths is None:
+            return False
+        exe = self.paths.game_exe()
+        if exe is None:
+            return False
+        name = Path(exe).name
+        try:
+            output = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return False
+        return name.lower() in (output or "").lower()
+
+    def system_status(self) -> dict[str, Any]:
+        """Footer 轮询:游戏进程 / 后台活动 / 扫描状态,替代静态占位文案。"""
+        task = self.texture.task_status()
+        texture_running = bool(task and task.get("running"))
+        if self.scan_state == "scanning":
+            activity = "scanning"
+        elif texture_running:
+            activity = "texture"
+        else:
+            activity = "idle"
+        return {
+            "ok": True,
+            "game_running": self._game_process_running(),
+            "activity": activity,
+            "scan_state": self.scan_state,
+        }
+
+    # ---- 多人联机兼容检测(RimCrow 语义,默认关闭) ----
+
+    def multiplayer_status(self) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "feature_enabled": bool(self.get_setting("multiplayer_compat_enabled")),
+            **self.multiplayer.status(),
+        }
+
+    def multiplayer_update(self) -> dict[str, Any]:
+        try:
+            return {"ok": True, **self.multiplayer.update()}
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+
+    def multiplayer_mods(self) -> dict[str, Any]:
+        with self.lock:
+            snapshot = [
+                {
+                    "package_id": pid,
+                    "name": raw.get("name", pid),
+                    "source": raw.get("source", ""),
+                    "path": raw.get("path") or "",
+                }
+                for pid, raw in self.mods.items()
+            ]
+            active_ids = list(self.active_ids)
+        return self.multiplayer.enrich(
+            snapshot, active_ids, feature_enabled=bool(self.get_setting("multiplayer_compat_enabled"))
+        )
+
+    def multiplayer_set_enabled(self, enabled: bool) -> dict[str, Any]:
+        self.save_settings({"multiplayer_compat_enabled": bool(enabled)})
+        return self.multiplayer_status()
+
+    # ---- AI 别名草稿 (RimCrow mod_alias_generation 语义,MCP 提交 → UI 审阅应用) ----
+
+    def alias_draft_list(self) -> dict[str, Any]:
+        return {
+            "items": [self.alias_drafts.dump(draft) for draft in self.alias_drafts.pending()],
+            "history_count": len(self.alias_drafts.history()),
+        }
+
+    def alias_draft_apply(self, draft_id: str, items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """应用别名草稿到 user_data;items 为 None 时用草稿原条目(UI 审阅可先编辑)。
+
+        RimCrow 语义:空 alias/note 不写回(避免清空用户已有别名),两者都空的
+        条目与未知模组跳过并报告。
+        """
+        draft = self.alias_drafts.get_pending(draft_id)
+        source_items = items if items is not None else [item.model_dump() for item in draft.items]
+        applied = 0
+        skipped: list[str] = []
+        for item in source_items:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("package_id") or "").strip().lower()
+            alias = str(item.get("alias") or "").strip()
+            note = str(item.get("note") or "").strip()
+            if pid not in self.domain_mods or (not alias and not note):
+                if pid:
+                    skipped.append(pid)
+                continue
+            fields: dict[str, Any] = {}
+            if alias:
+                fields["alias"] = alias
+            if note:
+                fields["note"] = note
+            self.user_data.update(pid, fields)
+            applied += 1
+        consumed = self.alias_drafts.consume(draft_id)
+        self.alias_drafts.mark_applied(consumed)
+        self._audit_ui(f"alias_draft_apply:{draft_id}")
+        return {"ok": True, "applied": applied, "skipped": skipped}
+
+    def alias_draft_discard(self, draft_id: str) -> dict[str, Any]:
+        consumed = self.alias_drafts.consume(draft_id)
+        self.alias_drafts.mark_rejected(consumed)
+        self._audit_ui(f"alias_draft_discard:{draft_id}")
+        return {"ok": True, "rejected": draft_id}
+
+    # ---- 翻译语言包 (RimCrow language_pack_ownership 语义) ----
+
+    def language_packs_list(self) -> dict[str, Any]:
+        raw = self._language_pack_raw_mods()
+        packs = self.language_packs.scan(raw)
+        items: list[dict[str, Any]] = []
+        for pack in packs.values():
+            owners = []
+            for owner in pack.get("owners", []):
+                owner_pid = str(owner.get("package_id") or "")
+                owner_mod = self.domain_mods.get(owner_pid)
+                owners.append({**owner, "name": owner_mod.name if owner_mod is not None else ""})
+            items.append({**pack, "owners": owners})
+        return {"items": items, "count": len(items)}
+
+    def language_pack_override_set(self, package_id: str, owners: list[str], replace: bool = True) -> dict[str, Any]:
+        self.language_packs.set_override(package_id, owners or [], replace=bool(replace))
+        return {"ok": True}
+
+    def language_pack_override_clear(self, package_id: str) -> dict[str, Any]:
+        return {"ok": self.language_packs.clear_override(package_id)}
+
+    # ---- Steam Workshop DB 构建器(RimSort database_builder 语义,归补全页) ----
+
+    def db_builder_compare(self, path_a: str, path_b: str) -> dict[str, Any]:
+        payload_a = load_database_file(path_a)
+        payload_b = load_database_file(path_b)
+        return {"ok": True, "report": compare_databases(payload_a, payload_b)}
+
+    def db_builder_merge(self, path_a: str, path_b: str) -> dict[str, Any]:
+        merged = merge_databases(load_database_file(path_a), load_database_file(path_b))
+        exports = self.root / "data" / "exports"
+        exports.mkdir(parents=True, exist_ok=True)
+        output = exports / f"workshop-db-merged-{time.strftime('%Y%m%d-%H%M%S')}.json"
+        output.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        entries = merged.get("database", merged)
+        return {
+            "ok": True,
+            "output_path": str(output),
+            "entries": len(entries) if isinstance(entries, dict) else 0,
+        }
+
+    def db_builder_build(self) -> dict[str, Any]:
+        with self.lock:
+            snapshot = [dict(raw) for raw in self.mods.values()]
+        database = build_from_installed(snapshot)
+        entry_count = len(database.get("database", {}))
+        if not entry_count:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "没有已安装的工坊模组可构建"}}
+        exports = self.root / "data" / "exports"
+        exports.mkdir(parents=True, exist_ok=True)
+        output = exports / f"workshop-db-built-{time.strftime('%Y%m%d-%H%M%S')}.json"
+        output.write_text(json.dumps(database, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"ok": True, "output_path": str(output), "entries": entry_count}
+
     def launch_game(self) -> dict[str, Any]:
         if self.paths is None:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未检测到游戏"}}
         exe = self.paths.game_exe()
         if exe is None:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未找到 RimWorldWin64.exe"}}
+        # 启动前自动补齐贴图输出(可选开关;同步执行完再启动,避免游戏读文件时 todds 同时写)
+        texture_run = self._texture_auto_before_launch()
         subprocess.Popen([str(exe)], cwd=str(self.paths.game_dir))
-        return {"ok": True, "exe": str(exe)}
+        result: dict[str, Any] = {"ok": True, "exe": str(exe)}
+        if texture_run is not None:
+            result["texture_run"] = {
+                "status": texture_run.get("status"),
+                "message": texture_run.get("message"),
+            }
+        return result
 
     # ---- sorting page ----
 
@@ -843,7 +1042,32 @@ class Bridge:
         result = sort_mods(active_mods, rules, strategy=strategy, tier_zero_extra=self._tier_zero_extra())
         payload = build_issues_payload(result)
         payload["before"] = list(self.active_ids)
+        # 语言包贴边 (RimCrow language_packs_follow_targets 语义,设置默认关)
+        if self.get_setting("language_packs_follow_targets"):
+            order, moved = self._tighten_with_language_packs(result.sorted_ids)
+            if moved:
+                payload["sorted_ids"] = order
+                payload["language_packs_moved"] = moved
         return payload
+
+    def _language_pack_raw_mods(self) -> dict[str, dict[str, Any]]:
+        with self.lock:
+            return {
+                pid: {
+                    "package_id": mod.package_id,
+                    "name": mod.name,
+                    "path": str(mod.path) if mod.path is not None else "",
+                    "dependencies": list(mod.dependencies),
+                    "load_after": list(mod.load_after),
+                    "load_before": list(mod.load_before),
+                }
+                for pid, mod in self.domain_mods.items()
+            }
+
+    def _tighten_with_language_packs(self, order: list[str]) -> tuple[list[str], list[dict[str, Any]]]:
+        raw = self._language_pack_raw_mods()
+        packs = self.language_packs.scan(raw)
+        return tighten_language_packs(order, packs, raw)
 
     def apply_sort(self, sorted_ids: list[str]) -> dict[str, Any]:
         if self.order_store is None or self.snapshots is None:
@@ -1446,108 +1670,168 @@ class Bridge:
         path.write_text(jsonlib.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"ok": True, "items": clean}
 
-    def _texture_log_path(self) -> Path:
-        return self.root / "data" / "texture_opt_log.json"
+    # ---- 贴图优化(完整 DDS/ZSTD 管线,RimCrow 语义) ----
 
-    def _texture_log_load(self) -> dict[str, dict[str, Any]]:
-        try:
-            payload = json.loads(self._texture_log_path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
+    def _texture_options(self) -> dict[str, Any]:
+        return sanitize_options(self.get_setting("texture_options") or {})
 
-    def _texture_log_record(self, package_id: str, mod_dir: Path) -> None:
-        log = self._texture_log_load()
-        log[package_id] = {
-            "mtime": int(mod_dir.stat().st_mtime),
-            "processed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    def texture_options_get(self) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "options": self._texture_options(),
+            "auto_before_launch": bool(self.get_setting("texture_auto_before_launch")),
         }
-        self._texture_log_path().parent.mkdir(parents=True, exist_ok=True)
-        self._texture_log_path().write_text(
-            json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+
+    def texture_options_set(
+        self,
+        options: dict[str, Any] | None = None,
+        auto_before_launch: bool | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        if options is not None:
+            payload["texture_options"] = sanitize_options(options)
+        if auto_before_launch is not None:
+            payload["texture_auto_before_launch"] = bool(auto_before_launch)
+        if payload:
+            self.save_settings(payload)
+        return self.texture_options_get()
+
+    def texture_todds_status(self) -> dict[str, Any]:
+        return self.texture.todds_status()
+
+    def texture_todds_download(self) -> dict[str, Any]:
+        try:
+            return {"ok": True, **self.texture.download_todds()}
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
 
     def texture_metrics(self, limit: int = 20) -> dict[str, Any]:
+        """轻量统计:rglob 计数,不解码图片;状态由实际输出推导。"""
         per_mod: list[dict[str, Any]] = []
         deadline = time.perf_counter() + 10.0
-        opt_log = self._texture_log_load()
         with self.lock:
             snapshot = list(self.mods.items())
+        history_items = self.texture.history_list(limit=1).get("items") or [{}]
+        failed_mods = int((history_items[0].get("totals") or {}).get("failed") or 0)
         for pid, raw in snapshot:
             if time.perf_counter() > deadline:
                 break
             base = raw.get("path")
             if not base:
                 continue
-            counts = 0
-            total = 0
-            largest: list[tuple[int, str]] = []
-            try:
-                for path in Path(base).rglob("*"):
-                    if not path.is_file() or path.suffix.lower() not in (".png", ".jpg", ".dds"):
-                        continue
-                    size = path.stat().st_size
-                    counts += 1
-                    total += size
-                    largest.append((size, str(path)))
-            except OSError:
+            stats = self.texture.mod_texture_stats(Path(base))
+            if stats["png_count"] == 0 and stats["dds_count"] == 0 and stats["zstd_count"] == 0:
                 continue
-            if counts:
-                largest.sort(reverse=True)
-                # 已优化 = 处理过 且 目录 mtime 未变(被 Steam 更新覆盖则回「待处理」)
-                record = opt_log.get(pid)
-                optimized = bool(record and record.get("mtime") == int(Path(base).stat().st_mtime))
-                per_mod.append(
-                    {
-                        "packageId": pid,
-                        "name": raw.get("name", pid),
-                        "files": counts,
-                        "bytes": total,
-                        "optimized": optimized,
-                        "largest": [{"path": item[1], "bytes": item[0]} for item in largest[:5]],
-                    }
-                )
+            outputs = stats["dds_count"] + stats["zstd_count"]
+            if outputs == 0:
+                status, label = "pending", "待处理"
+            elif outputs >= stats["png_count"] > 0:
+                status, label = "optimized", "已优化"
+            else:
+                status, label = "partial", "部分优化"
+            per_mod.append(
+                {
+                    "package_id": pid,
+                    "name": raw.get("name", pid),
+                    "status": status,
+                    "status_label": label,
+                    "png_count": stats["png_count"],
+                    "dds_count": stats["dds_count"],
+                    "zstd_count": stats["zstd_count"],
+                    "source_bytes": stats["source_bytes"],
+                    "output_bytes": stats["output_bytes"],
+                    "files": stats["png_count"],
+                    "bytes": stats["source_bytes"],
+                }
+            )
         per_mod.sort(key=lambda item: -item["bytes"])
-        for item in per_mod:
-            item["package_id"] = item.pop("packageId")
-            item["status"] = "optimized" if item["optimized"] else "pending"
-            item["status_label"] = "已优化" if item["optimized"] else "待处理"
-        failed = sum(1 for record in opt_log.values() if record.get("status") == "failed")
         return {
             "items": per_mod[:limit],
             "total_mods": len(per_mod),
-            "optimized_mods": sum(1 for item in per_mod if item["optimized"]),
-            "pending_mods": sum(1 for item in per_mod if not item["optimized"]),
-            "failed_mods": failed,
+            "optimized_mods": sum(1 for item in per_mod if item["status"] == "optimized"),
+            "pending_mods": sum(1 for item in per_mod if item["status"] != "optimized"),
+            "failed_mods": failed_mods,
+            "todds": self.texture.todds_status(),
         }
 
-    def optimize_textures(self, package_id: str) -> dict[str, Any]:
-        base = self._mod_dir(package_id)
-        if base is None:
-            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "该模组没有本地目录，无法优化"}}
+    def texture_generate_start(self, package_ids: list[str] | None = None) -> dict[str, Any]:
+        ids = [str(pid) for pid in (package_ids or []) if str(pid).strip()]
+        if not ids:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "请先勾选要处理的模组"}}
         try:
-            from PIL import Image
-        except ImportError:
-            return {"ok": False, "error": {"code": "INTERNAL", "message": "缺少 Pillow（uv add pillow）"}}
-        before_total = after_total = files = 0
-        for path in base.rglob("*.png"):
-            try:
-                if path.stat().st_size > 20_000_000:
-                    continue
-                before = path.stat().st_size
-                with Image.open(path) as img:
-                    img.load()
-                    img.save(path, optimize=True)
-                after = path.stat().st_size
-                before_total += before
-                after_total += after
-                files += 1
-            except Exception:
-                continue
-        if files:
-            with contextlib.suppress(OSError):
-                self._texture_log_record(package_id, base)
-        return {"ok": True, "files": files, "before": before_total, "after": after_total, "saved": before_total - after_total}
+            payload = self.texture.start_generate(ids, self._mod_dir, self._texture_options())
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "task": payload}
+
+    def texture_generate_status(self) -> dict[str, Any]:
+        return {"ok": True, "task": self.texture.task_status()}
+
+    def texture_generate_cancel(self) -> dict[str, Any]:
+        return self.texture.cancel_generate()
+
+    def texture_clean_preview(
+        self,
+        package_ids: list[str] | None = None,
+        include_zstd: bool = True,
+        orphans_only: bool = False,
+    ) -> dict[str, Any]:
+        dirs = self._texture_dirs(package_ids, orphans_only=orphans_only)
+        if not dirs:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "没有可清理的模组目录"}}
+        return {
+            "ok": True,
+            **self.texture.clean_preview(dirs, include_zstd=include_zstd, orphans_only=orphans_only),
+        }
+
+    def texture_clean_execute(
+        self,
+        package_ids: list[str] | None = None,
+        include_zstd: bool = True,
+        orphans_only: bool = False,
+    ) -> dict[str, Any]:
+        dirs = self._texture_dirs(package_ids, orphans_only=orphans_only)
+        if not dirs:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "没有可清理的模组目录"}}
+        return self.texture.clean_execute(
+            dirs, include_zstd=include_zstd, orphans_only=orphans_only
+        )
+
+    def texture_history(self) -> dict[str, Any]:
+        return self.texture.history_list()
+
+    def _texture_dirs(
+        self, package_ids: list[str] | None, *, orphans_only: bool
+    ) -> list[Path]:
+        if orphans_only:
+            with self.lock:
+                snapshot = list(self.mods.items())
+            return [
+                Path(raw["path"])
+                for _pid, raw in snapshot
+                if raw.get("path") and Path(raw["path"]).exists()
+            ]
+        dirs: list[Path] = []
+        for pid in package_ids or []:
+            directory = self._mod_dir(str(pid))
+            if directory is not None and directory.exists():
+                dirs.append(directory)
+        return dirs
+
+    def _texture_auto_before_launch(self) -> dict[str, Any] | None:
+        """启动前自动跑(RimSort auto_run_todds_before_launch 语义,可选开关)。"""
+        if not bool(self.get_setting("texture_auto_before_launch")):
+            return None
+        if not self.texture.todds_exe.exists():
+            return None
+        try:
+            return self.texture.run_blocking(
+                list(self.active_ids), self._mod_dir, self._texture_options()
+            )
+        except RimForgeError:
+            return None
 
     # ---- tool: mod settings file ----
 
@@ -2211,12 +2495,15 @@ class Bridge:
 
 def _to_domain_mod(raw: dict[str, Any]) -> Mod:
     source = ModSource.CORE if raw.get("source") == "core" else ModSource(raw.get("source", "local"))
+    raw_path = str(raw.get("path") or "")
     return Mod(
         package_id=raw["package_id"],
         name=raw.get("name", ""),
         author=raw.get("author", ""),
         version=raw.get("version", ""),
+        description=str(raw.get("description") or ""),
         source=source,
+        path=Path(raw_path) if raw_path else None,
         dependencies=list(raw.get("dependencies", [])),
         load_after=list(raw.get("load_after", [])),
         load_before=list(raw.get("load_before", [])),

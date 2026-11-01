@@ -1,6 +1,7 @@
 <template>
   <div class="flex h-full w-full flex-col gap-1">
     <PlanBanner />
+    <AliasDraftBanner />
     <div class="flex min-h-0 flex-1 gap-1">
       <!-- 左：选中模组详情（缩略图 + 元数据） -->
       <section v-if="ui.sortCols.details" class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
@@ -55,7 +56,23 @@
           <span class="size-1.5 shrink-0 rounded-full bg-accent-cool"></span>
           <span class="text-xs font-bold text-text-dim">停用列表</span>
           <span class="rounded-md bg-bg-muted px-1.5 py-0.5 text-[0.65rem] text-text-subtle">{{ inactiveFiltered.length }} / {{ modStore.inactiveMods.length }} 项</span>
-          <div class="ml-auto flex items-center gap-0.5">
+          <div class="ml-auto flex items-center gap-1">
+            <div class="relative">
+              <AppIcon name="search" :size="11" class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-text-subtle" />
+              <input
+                v-model="inactiveQuery"
+                type="text"
+                placeholder="搜索名称 / packageId"
+                class="w-32 rounded-md border border-border-base bg-bg-inset py-0.5 pl-6 pr-5 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+              />
+              <button
+                v-if="inactiveQuery"
+                type="button"
+                class="absolute right-1 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text-main"
+                title="清空搜索"
+                @click="inactiveQuery = ''"
+              ><AppIcon name="x" :size="10" /></button>
+            </div>
             <button
               v-for="chip in sourceChips"
               :key="`inactive-${chip.value}`"
@@ -88,8 +105,19 @@
             @dragend="endDrag"
           >
             <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
+            <AppIcon :name="sourceIconOf(mod)" :size="13" :title="sourceLabelOf(mod)" :class="sourceClassOf(mod)" />
             <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
-            <span class="shrink-0 rounded bg-bg-active px-1 text-[0.6rem] font-bold text-text-subtle">{{ mod.source === 'workshop' ? '工坊' : mod.source === 'core' ? '核心' : '本地' }}</span>
+            <span
+              v-if="lpBadgeOf(mod.packageId)"
+              class="flex shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
+              :title="lpBadgeTitle(mod.packageId)"
+            ><AppIcon name="languages" :size="9" />{{ lpBadgeOf(mod.packageId) }}</span>
+            <span
+              v-if="mpBadgeOf(mod.packageId)"
+              class="shrink-0 rounded px-1 text-[0.55rem] font-bold"
+              :class="mpBadgeOf(mod.packageId).badge_class"
+              :title="mpBadgeTitle(mod.packageId)"
+            >MP</span>
             <span
               v-if="aiTouched.has(mod.packageId)"
               class="shrink-0 rounded bg-accent-primary/20 px-1 text-[0.6rem] font-bold text-accent-primary"
@@ -97,13 +125,13 @@
             >AI</span>
             <button
               type="button"
-              class="rounded px-1 text-[0.6rem] font-bold text-accent-success hover:bg-accent-success/10"
+              class="flex items-center gap-0.5 rounded px-1 text-[0.6rem] font-bold text-accent-success hover:bg-accent-success/10"
               title="重新启用（追加到列表末尾）"
               @click.stop="modStore.enableMod(mod.packageId)"
-            >启用</button>
+            ><AppIcon name="plus" :size="10" />启用</button>
           </div>
           <p v-if="!inactiveFiltered.length" class="p-3 text-center text-[0.65rem] leading-4 text-text-subtle">
-            {{ modStore.inactiveMods.length ? '当前来源筛选下没有模组。' : '把启用列表中的模组拖到这里停用；保存后写入 ModsConfig。' }}
+            {{ modStore.inactiveMods.length ? '当前筛选/搜索条件下没有模组。' : '把启用列表中的模组拖到这里停用；保存后写入 ModsConfig。' }}
           </p>
         </div>
       </section>
@@ -126,24 +154,41 @@
             <button
               v-if="modStore.sortWarnings.length || modStore.issues.length"
               type="button"
-              class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-warn hover:bg-accent-warn/25"
+              class="flex items-center gap-1 rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-warn hover:bg-accent-warn/25"
               title="点击查看冲突与问题"
               @click="ui.issuesOpen = true"
-            >冲突/问题 {{ modStore.sortWarnings.length + modStore.issues.length }}</button>
+            ><AppIcon name="alert" :size="11" />冲突/问题 {{ modStore.sortWarnings.length + modStore.issues.length }}</button>
             <div class="ml-auto flex items-center gap-1">
-              <input
-                v-model="query"
-                type="text"
-                placeholder="搜索"
-                class="w-32 rounded-md border border-border-base bg-bg-inset px-2 py-1 text-xs text-text-main outline-none focus:border-accent-primary/60"
-              />
+              <div class="relative">
+                <AppIcon name="search" :size="11" class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-text-subtle" />
+                <input
+                  v-model="query"
+                  type="text"
+                  placeholder="搜索名称 / packageId"
+                  class="w-36 rounded-md border border-border-base bg-bg-inset py-1 pl-6 pr-5 text-xs text-text-main outline-none focus:border-accent-primary/60"
+                />
+                <button
+                  v-if="query"
+                  type="button"
+                  class="absolute right-1 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text-main"
+                  title="清空搜索"
+                  @click="query = ''"
+                ><AppIcon name="x" :size="10" /></button>
+              </div>
+              <button
+                type="button"
+                class="flex items-center rounded-md border border-border-base bg-bg-muted px-1.5 py-1"
+                :class="hasActiveFilter ? 'text-accent-primary' : filtersOpen ? 'text-text-main' : 'text-text-subtle hover:text-text-main'"
+                :title="filtersOpen ? '隐藏来源/状态筛选行' : '显示来源/状态筛选行'"
+                @click="filtersOpen = !filtersOpen"
+              ><AppIcon name="filter" :size="12" /></button>
               <div class="relative">
                 <button
                   type="button"
-                  class="rounded-md border border-border-base bg-bg-muted px-1.5 py-1 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                  class="flex items-center rounded-md border border-border-base bg-bg-muted px-1.5 py-1 text-text-subtle hover:bg-bg-hover hover:text-text-main"
                   title="显示/隐藏列"
                   @click="colsOpen = !colsOpen"
-                >列</button>
+                ><AppIcon name="columns" :size="12" /></button>
                 <div v-if="colsOpen" class="fixed inset-0 z-30" @click="colsOpen = false"></div>
                 <div v-if="colsOpen" class="absolute right-0 top-7 z-40 w-32 rounded-md border border-border-strong bg-bg-elevated p-1 shadow-xl">
                   <label
@@ -163,7 +208,7 @@
               </div>
             </div>
           </div>
-          <div class="mt-1 flex flex-wrap items-center gap-0.5">
+          <div v-show="filtersOpen" class="mt-1 flex flex-wrap items-center gap-0.5">
             <span class="mr-1 text-[0.6rem] text-text-subtle">来源</span>
             <button
               v-for="chip in sourceChips"
@@ -179,10 +224,10 @@
               v-for="chip in filterChips"
               :key="chip.value"
               type="button"
-              class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+              class="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
               :class="filter === chip.value ? chip.active : 'text-text-subtle hover:bg-bg-hover'"
               @click="filter = chip.value"
-            >{{ chip.label }}</button>
+            ><AppIcon v-if="chip.icon" :name="chip.icon" :size="10" />{{ chip.label }}</button>
           </div>
         </div>
         <div data-tour="sorting-active-list" data-explanation="启用列表:当前游戏加载顺序。拖拽跨栏调序,插入线决定落点;右键更多操作" class="flex-1 overflow-y-auto">
@@ -191,9 +236,9 @@
             <p class="max-w-[320px] text-xs leading-4 text-text-subtle">请先配置 RimWorld 游戏目录，RimForge 会自动扫描模组与 ModsConfig.xml。</p>
             <button
               type="button"
-              class="rounded-md bg-accent-primary px-4 py-2 text-xs font-bold text-on-accent-primary hover:bg-accent-primary/90"
+              class="flex items-center gap-1.5 rounded-md bg-accent-primary px-4 py-2 text-xs font-bold text-on-accent-primary hover:bg-accent-primary/90"
               @click="ui.firstRunOpen = true"
-            >配置游戏路径</button>
+            ><AppIcon name="settings" :size="13" />配置游戏路径</button>
             <button
               type="button"
               class="text-xs text-text-subtle underline hover:text-text-main"
@@ -223,9 +268,20 @@
               @dragend="endDrag"
             >
               <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
+              <AppIcon :name="sourceIconOf(mod)" :size="13" :title="sourceLabelOf(mod)" :class="sourceClassOf(mod)" />
               <span class="w-7 text-right font-mono text-text-subtle">{{ positionOf(mod.packageId) }}</span>
               <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
-              <span class="shrink-0 rounded bg-bg-active px-1 text-[0.6rem] font-bold text-text-subtle">{{ mod.source === 'workshop' ? '工坊' : mod.source === 'core' ? '核心' : '本地' }}</span>
+              <span
+                v-if="lpBadgeOf(mod.packageId)"
+                class="flex shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
+                :title="lpBadgeTitle(mod.packageId)"
+              ><AppIcon name="languages" :size="9" />{{ lpBadgeOf(mod.packageId) }}</span>
+              <span
+                v-if="mpBadgeOf(mod.packageId)"
+                class="shrink-0 rounded px-1 text-[0.55rem] font-bold"
+                :class="mpBadgeOf(mod.packageId).badge_class"
+                :title="mpBadgeTitle(mod.packageId)"
+              >MP</span>
               <span
                 v-if="aiTouched.has(mod.packageId)"
                 class="shrink-0 rounded bg-accent-primary/20 px-1 text-[0.6rem] font-bold text-accent-primary"
@@ -236,10 +292,11 @@
                 class="flex h-4 w-4 shrink-0 items-center justify-center"
                 :title="issueTooltip(mod)"
               >
-                <span
-                  class="h-1.5 w-1.5 rounded-full"
-                  :class="severityOf(mod) === 'error' ? 'bg-accent-danger' : 'bg-accent-warn'"
-                ></span>
+                <AppIcon
+                  :name="severityOf(mod) === 'error' ? 'x-circle' : 'alert'"
+                  :size="12"
+                  :class="severityOf(mod) === 'error' ? 'text-accent-danger' : 'text-accent-warn'"
+                />
               </span>
             </div>
             <p v-if="!filtered.length && !isEmpty" class="p-4 text-center text-xs text-text-subtle">无匹配项</p>
@@ -290,11 +347,11 @@
               />
               <button
                 type="button"
-                class="shrink-0 rounded-md bg-bg-inset px-2 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main disabled:cursor-not-allowed disabled:opacity-50"
+                class="flex shrink-0 items-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="modStore.isScanning"
                 :title="modStore.isScanning ? '扫描进行中…' : '把当前启用列表保存为新分组'"
                 @click="saveGroup"
-              >保存当前</button>
+              ><AppIcon name="save" :size="12" />保存当前</button>
             </div>
             <p v-if="!modStore.groups.length" class="rounded-md border border-dashed border-border-base px-2 py-3 text-center text-[0.65rem]">
               暂无分组。输入名称后把当前 {{ activeCount }} 项保存为分组。
@@ -311,16 +368,17 @@
               <div class="mt-1 flex gap-1">
                 <button
                   type="button"
-                  class="rounded bg-accent-primary/90 px-2 py-0.5 text-[0.6rem] font-bold text-on-accent-primary hover:bg-accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  class="flex items-center gap-1 rounded bg-accent-primary/90 px-2 py-0.5 text-[0.6rem] font-bold text-on-accent-primary hover:bg-accent-primary disabled:cursor-not-allowed disabled:opacity-50"
                   :disabled="modStore.isScanning"
                   title="用该分组替换启用列表（保存后写入 ModsConfig）"
                   @click="modStore.applyGroup(group.id)"
-                >应用</button>
+                ><AppIcon name="check" :size="10" />应用</button>
                 <button
                   type="button"
-                  class="rounded px-2 py-0.5 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-accent-danger"
+                  class="flex items-center rounded px-1.5 py-0.5 text-text-subtle hover:bg-bg-hover hover:text-accent-danger"
+                  title="删除分组"
                   @click="modStore.deleteGroup(group.id)"
-                >删除</button>
+                ><AppIcon name="trash" :size="11" /></button>
               </div>
             </div>
           </template>
@@ -331,9 +389,10 @@
               <span class="text-[0.65rem] font-bold text-text-subtle">最近快照</span>
               <button
                 type="button"
-                class="rounded px-1 text-[0.6rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center rounded p-0.5 text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                title="刷新快照列表"
                 @click="modStore.loadSnapshots()"
-              >刷新</button>
+              ><AppIcon name="refresh" :size="11" /></button>
             </div>
             <p v-if="!modStore.snapshots.length" class="rounded-md border border-dashed border-border-base px-2 py-3 text-center text-[0.65rem]">
               暂无快照。保存排序后会自动创建。
@@ -348,10 +407,10 @@
                 <p class="min-w-0 flex-1 truncate text-[0.6rem]">{{ formatTime(snapshot.created_at) }} · {{ snapshot.reason }}</p>
                 <button
                   type="button"
-                  class="shrink-0 rounded px-1 text-[0.6rem] font-bold text-accent-cool hover:bg-bg-hover"
+                  class="flex shrink-0 items-center gap-1 rounded px-1 text-[0.6rem] font-bold text-accent-cool hover:bg-bg-hover"
                   title="恢复该快照（恢复前会先备份当前状态）"
                   @click="confirmRestoreSnapshot(snapshot.snapshot_id)"
-                >恢复</button>
+                ><AppIcon name="history" :size="10" />恢复</button>
               </div>
             </div>
             <button
@@ -371,53 +430,53 @@
               :disabled="!modStore.isLive || modStore.isScanning"
               :title="modStore.isScanning ? '扫描进行中…' : (modStore.isLive ? '重新扫描模组目录与 ModsConfig' : '未检测到游戏，扫描不可用')"
               :class="modStore.isLive && !modStore.isScanning
-                ? 'rounded-md bg-bg-inset px-2 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main'
-                : 'cursor-not-allowed rounded-md bg-bg-muted px-2 py-1.5 text-xs font-bold text-text-disabled'"
+                ? 'flex items-center justify-center gap-1 rounded-md bg-bg-inset px-2 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main'
+                : 'flex cursor-not-allowed items-center justify-center gap-1 rounded-md bg-bg-muted px-2 py-1.5 text-xs font-bold text-text-disabled'"
               @click="modStore.rescan()"
-            >{{ modStore.isScanning ? '扫描中…' : '扫描' }}</button>
+            ><AppIcon name="refresh" :size="12" />{{ modStore.isScanning ? '扫描中…' : '扫描' }}</button>
             <button
               type="button"
-              class="rounded-md bg-accent-primary/90 px-2 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
+              class="flex items-center justify-center gap-1 rounded-md bg-accent-primary/90 px-2 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
               @click="onAutoSort"
               data-tour="sorting-autosort"
               data-explanation="自动排序:按规则 + tier 分层一键排;破环时 toast 会给出解释"
-            >自动排序</button>
+            ><AppIcon name="sort" :size="12" />自动排序</button>
             <button
               type="button"
-              class="rounded-md bg-bg-muted px-2 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              class="flex items-center justify-center gap-1 rounded-md bg-bg-muted px-2 py-1.5 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
               @click="modStore.resetOrder()"
-            >重置</button>
+            ><AppIcon name="undo" :size="12" />重置</button>
             <button
               type="button"
-              class="rounded-md bg-accent-success px-2 py-1.5 text-xs font-bold text-on-accent-success hover:bg-accent-success/90"
+              class="flex items-center justify-center gap-1 rounded-md bg-accent-success px-2 py-1.5 text-xs font-bold text-on-accent-success hover:bg-accent-success/90"
               :class="modStore.isDirty ? 'pulse-unsaved' : ''"
               :title="modStore.isDirty ? '有未保存的更改（Ctrl+S 保存）' : '保存启用列表到 ModsConfig'"
               @click="onSave"
-            >{{ modStore.isDirty ? '保存 *' : '保存' }}</button>
+            ><AppIcon name="save" :size="12" />{{ modStore.isDirty ? '保存 *' : '保存' }}</button>
           </div>
           <div class="mt-1.5 grid grid-cols-2 gap-1.5">
             <!-- 只进不出:导入其他软件的排序(传输页折叠,docs/pages-spec.md §11) -->
             <button
               type="button"
-              class="rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              class="flex items-center justify-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
               title="导入其他软件的排序清单（八格式自动识别,只进不出）"
               @click="importOpen = true"
-            >导入清单</button>
+            ><AppIcon name="download" :size="11" />导入清单</button>
             <button
               type="button"
-              class="rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              class="flex items-center justify-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
               title="复制当前启用顺序为纯文本（对外仅此一种）"
               @click="onCopyOrder"
-            >复制排序</button>
+            ><AppIcon name="copy" :size="11" />复制排序</button>
           </div>
           <div class="mt-1.5 flex items-center gap-1">
             <span class="min-w-0 flex-1 text-center text-[0.6rem] text-text-subtle">保存前自动快照 · Ctrl+S</span>
             <button
               type="button"
-              class="shrink-0 rounded px-1 text-[0.6rem] text-accent-cool underline"
+              class="flex shrink-0 items-center gap-1 rounded px-1 text-[0.6rem] text-accent-cool underline"
               title="查看与上次保存的差异（Ctrl+D）"
               @click="ui.diffOpen = true"
-            >查看改动</button>
+            ><AppIcon name="eye" :size="10" />查看改动</button>
           </div>
         </div>
       </section>
@@ -450,10 +509,13 @@ import { confirmRestoreSnapshot } from '../lib/snapshots'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
+import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import ImportOrderOverlay from '../components/ImportOrderOverlay.vue'
 import PlanBanner from '../components/PlanBanner.vue'
+import AliasDraftBanner from '../components/AliasDraftBanner.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
@@ -498,6 +560,80 @@ function aliasOf(mod) {
   return modStore.userData?.[mod.packageId]?.alias?.trim() || mod.name
 }
 
+// RimSort 行首来源图标语义：工坊=Steam、核心/DLC=Ludeon 星标、本地=文件夹
+const SOURCE_ICONS = {
+  workshop: { icon: 'steam', cls: 'text-accent-cool', label: 'Steam 创意工坊模组' },
+  core: { icon: 'star', cls: 'text-accent-primary', label: 'RimWorld 核心 / DLC' },
+  local: { icon: 'folder', cls: 'text-text-subtle', label: '本地模组' },
+}
+
+function sourceMeta(mod) {
+  return SOURCE_ICONS[mod.source] || { icon: 'box', cls: 'text-text-subtle', label: mod.source || '模组' }
+}
+
+function sourceIconOf(mod) {
+  return sourceMeta(mod).icon
+}
+
+function sourceClassOf(mod) {
+  return sourceMeta(mod).cls
+}
+
+function sourceLabelOf(mod) {
+  return sourceMeta(mod).label
+}
+
+// ---- 多人联机兼容徽标(设置开关 + Multiplayer 已装时才有数据) ----
+const mpMap = ref({})
+
+async function loadMultiplayerBadges() {
+  const res = await call('multiplayer_mods')
+  if (res?.enabled) mpMap.value = res.items || {}
+  else mpMap.value = {}
+}
+
+function normalizeMpId(packageId) {
+  return String(packageId || '').toLowerCase().replace(/_(steam|local)$/, '')
+}
+
+function mpBadgeOf(packageId) {
+  const item = mpMap.value[normalizeMpId(packageId)]
+  return item && item.status > 0 ? item : null
+}
+
+function mpBadgeTitle(packageId) {
+  const item = mpBadgeOf(packageId)
+  if (!item) return ''
+  const patch = item.has_patch ? '；已装兼容补丁声明' : ''
+  return `联机兼容:${item.label} —— ${item.description}(${item.source === 'official' ? '官方表' : item.source === 'xml_only' ? '纯 XML 模组' : '无官方结论'}${patch})`
+}
+
+// ---- 翻译语言包徽标(RimCrow language_pack_ownership 语义,识别到语言包就显示) ----
+const lpMap = ref({})
+
+async function loadLanguagePacks() {
+  const res = await call('language_packs_list')
+  const items = Array.isArray(res?.items) ? res.items : []
+  const map = {}
+  for (const pack of items) map[pack.package_id] = pack
+  lpMap.value = map
+}
+
+function lpBadgeOf(packageId) {
+  const pack = lpMap.value[String(packageId || '').toLowerCase()]
+  return pack ? pack.languages.join('/') : ''
+}
+
+function lpBadgeTitle(packageId) {
+  const pack = lpMap.value[String(packageId || '').toLowerCase()]
+  if (!pack) return ''
+  const owners = (pack.owners || [])
+    .map((owner) => owner.name || owner.package_id)
+    .join('、')
+  const target = owners || '未识别目标'
+  return `翻译语言包 → ${target}(置信度:${pack.summary_confidence};支持语言:${pack.languages.join('/')})`
+}
+
 function stripeColor(mod) {
   return modStore.userData?.[mod.packageId]?.color || 'transparent'
 }
@@ -516,8 +652,8 @@ function positionOf(packageId) {
 
 const filterChips = [
   { value: 'all', label: '全部', active: 'bg-bg-active text-text-main' },
-  { value: 'error', label: '有错误', active: 'bg-accent-danger/15 text-accent-danger' },
-  { value: 'warning', label: '有警告', active: 'bg-accent-warn/15 text-accent-warn' },
+  { value: 'error', label: '有错误', icon: 'x-circle', active: 'bg-accent-danger/15 text-accent-danger' },
+  { value: 'warning', label: '有警告', icon: 'alert', active: 'bg-accent-warn/15 text-accent-warn' },
 ]
 
 const sourceChips = [
@@ -582,6 +718,8 @@ onMounted(() => {
   modStore.loadIssues()
   modStore.loadSnapshots()
   void modStore.loadThumbnails()
+  void loadMultiplayerBadges()
+  void loadLanguagePacks()
   if (ui.selectedModId) {
     selectedId.value = ui.selectedModId
     void loadPreview(ui.selectedModId)
@@ -606,11 +744,19 @@ const filtered = computed(() => {
     (mod) => mod.packageId.toLowerCase().includes(normalized) || mod.name.toLowerCase().includes(normalized)
   )
 })
-const inactiveFiltered = computed(() =>
-  inactiveSourceFilter.value === 'all'
+const inactiveQuery = ref('')
+const inactiveFiltered = computed(() => {
+  let list = inactiveSourceFilter.value === 'all'
     ? modStore.inactiveMods
     : modStore.inactiveMods.filter((mod) => mod.source === inactiveSourceFilter.value)
-)
+  const normalized = inactiveQuery.value.trim().toLowerCase()
+  if (!normalized) return list
+  return list.filter(
+    (mod) => mod.packageId.toLowerCase().includes(normalized) || mod.name.toLowerCase().includes(normalized)
+  )
+})
+const filtersOpen = ref(true)
+const hasActiveFilter = computed(() => sourceFilter.value !== 'all' || filter.value !== 'all')
 const activeCount = computed(() => modStore.activeIds.length)
 const isEmpty = computed(() => !modStore.activeMods.length && !modStore.inactiveMods.length)
 const dropPosition = computed(() => {

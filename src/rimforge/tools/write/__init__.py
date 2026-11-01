@@ -1,9 +1,10 @@
 """Write tools: the AI submission loop (submit -> user confirm in UI -> apply).
 
-Whitelist (docs/mcp-sort-transfer.md §7.4): the ONLY AI-facing write tool is
-``submit_load_order`` — it produces a draft plan and never writes.
-apply/rollback/rule writes are UI bridge actions; ``list_snapshots`` is read
-semantics and stays registered for convenience.
+Whitelist (docs/mcp-sort-transfer.md §7.4, extended 2026-11 by user decision):
+the AI-facing write tools are ``submit_load_order`` and ``submit_alias_draft`` —
+both produce DRAFTS and never write. plan/alias apply, rollback and rule writes
+are UI bridge actions; ``list_snapshots`` is read semantics and stays registered
+for convenience.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from ...core.plan import (
 from ...core.rules import merge_rules, rules_from_mod
 from ...core.sorter import sort_mods
 from ...core.tokens import normalize_package_id
+from ...services.alias_drafts import MAX_ALIAS_ITEMS, AliasDraftItem, AliasDraftStore
 from ...services.load_order import LoadOrderStore
 from ...services.snapshots import SnapshotService
 
@@ -38,6 +40,14 @@ class SubmitLoadOrderArgs(BaseModel):
     strategy: str = "weighted-topological"
     note: str = Field(default="", max_length=MAX_NOTE_CHARS)
     reasons: list[dict[str, str]] = Field(default_factory=list)
+    source_model: str = ""
+
+
+class SubmitAliasDraftArgs(BaseModel):
+    """AI alias batch generation results (RimCrow mod_alias_generation contract)."""
+
+    items: list[AliasDraftItem] = Field(default_factory=list)
+    note: str = Field(default="", max_length=MAX_NOTE_CHARS)
     source_model: str = ""
 
 
@@ -57,6 +67,7 @@ class WriteContext:
         user_rules: dict[str, list[ModRule]] | None = None,
         rules_store: Any | None = None,
         tier_zero_extra: Any | None = None,
+        alias_drafts: AliasDraftStore | None = None,
     ) -> None:
         self.mods = mods
         self.store = store
@@ -65,6 +76,7 @@ class WriteContext:
         self.user_rules = user_rules or {}
         self.rules_store = rules_store
         self.tier_zero_extra = tier_zero_extra
+        self.alias_drafts = alias_drafts or AliasDraftStore()
 
     def merged_rules(
         self,
@@ -212,6 +224,59 @@ def register_write_tools(registry: Any, context: WriteContext) -> None:
             "items": [vars(snapshot) for snapshot in context.snapshots.list(limit=limit)]
         }
 
+    def submit_alias_draft(
+        items: list[AliasDraftItem] | None = None,
+        note: str = "",
+        source_model: str = "",
+    ) -> dict[str, Any]:
+        """Submit AI-generated aliases/notes as a DRAFT (RimCrow review-modal flow).
+
+        Never writes user data: the user reviews, edits and applies the draft in
+        the RimForge UI. Unknown package ids are kept in ``unknown_ids`` and never
+        reject the whole submission; empty alias/note are preserved so the reviewer
+        can see where the AI had insufficient information.
+        """
+        draft_items = [AliasDraftItem.model_validate(item) for item in (items or [])]
+        if not draft_items:
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "items cannot be empty")
+        if len(draft_items) > MAX_ALIAS_ITEMS:
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"items exceed {MAX_ALIAS_ITEMS} entries")
+
+        unknown_ids: list[str] = []
+        resolved_items: list[AliasDraftItem] = []
+        seen: set[str] = set()
+        for item in draft_items:
+            pid = _resolve_entry(item.package_id, context.mods)
+            if pid is None:
+                candidate = normalize_package_id(item.package_id) or item.package_id
+                if candidate not in unknown_ids:
+                    unknown_ids.append(candidate)
+                continue
+            if pid in seen:
+                continue
+            seen.add(pid)
+            resolved_items.append(
+                AliasDraftItem(
+                    package_id=pid,
+                    alias=item.alias.strip(),
+                    note=item.note.strip(),
+                )
+            )
+        if not resolved_items and not unknown_ids:
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "no usable items in submission")
+        draft = context.alias_drafts.create(
+            items=resolved_items,
+            unknown_ids=unknown_ids,
+            note=note,
+            source_model=source_model,
+        )
+        return {
+            "draft_id": draft.draft_id,
+            "item_count": len(draft.items),
+            "unknown_ids": draft.unknown_ids,
+            "message": "草稿已提交，等待用户在 RimForge UI 中审阅应用",
+        }
+
     specs = [
         ToolSpec(
             name="submit_load_order",
@@ -221,6 +286,21 @@ def register_write_tools(registry: Any, context: WriteContext) -> None:
             ),
             handler=submit_load_order,
             input_model=SubmitLoadOrderArgs,
+            scopes=write_scope,
+            read_only=False,
+            idempotent=False,
+        ),
+        ToolSpec(
+            name="submit_alias_draft",
+            description=(
+                "Submit AI-generated mod aliases/notes as a DRAFT. Never writes user data; "
+                "the user reviews and applies the draft in the RimForge UI. Each item needs "
+                "package_id (from get_alias_brief) plus optional alias and note — empty strings "
+                "mean 'insufficient information' and are shown to the reviewer as empty. "
+                "Unknown package ids land in unknown_ids and never reject the submission."
+            ),
+            handler=submit_alias_draft,
+            input_model=SubmitAliasDraftArgs,
             scopes=write_scope,
             read_only=False,
             idempotent=False,

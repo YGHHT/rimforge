@@ -683,3 +683,18 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
 | RimCrow「单主屏+浮层」 | RimForge 用**常驻页面**替代浮层(每浮层一个语义的家,见 R15);冲突解决保留为浮层 |
 | RimSort「菜单+面板家族」 | 菜单动作按语义分页:Import→排序页「导入清单」浮层,Export→不做(只进不出),History→排序页「备份」页签,Download→补全页,Instances→环境面板;面板家族按语义分布:重复/缺失→诊断页,use-this-instead→模组页,updater→更新页,RuleEditor→规则页,DB tab→补全页 |
 | BetterModSort「游戏内注入」 | 排序页 AI 流(自动排序按钮 + 进度反馈,对应 Dialog_AILoading 语义)、诊断页归因、规则页软约束——UI 更厚,语义一致 |
+
+## 9.5 白名单修订（2026-11，用户决策）
+
+原始冻结（§7.4）：AI 写面唯一 = `submit_load_order`。2026-11 用户指示
+「RimCrow AI 别名批量生成完善，全部通过 MCP」，白名单扩一项：
+
+| 工具 | 面 | 语义 |
+| --- | --- | --- |
+| `submit_alias_draft` | write scope | AI 批量提交别名/备注建议（`[{package_id, alias, note}]`）→ **产草稿不落盘**，与 `submit_load_order` 同一生命周期：proposed → UI 审阅（可编辑）→ 应用（写 user_data.alias/note，**空值不写回**）/ 忽略。未知 packageId 进 `unknown_ids` 不阻塞。 |
+
+配套读工具：`get_alias_brief`（别名生成输入：package_id/name/author/截断
+description/当前 alias+note，SJMCL 响应瘦身模式）、`get_language_packs`
+（语言包识别 + RimCrow 归属判定）。「AI 永不直接写用户数据，确认在 UI」
+原则不变；设计模式（schema 字段描述、confirm 语义、响应瘦身、server
+instructions）吸收自 SJMCL MCP 实现（骨架不抄：rimforge 密钥/审计更强）。

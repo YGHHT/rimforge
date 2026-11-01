@@ -85,7 +85,8 @@ def _write_registry(tmp_path: Path):
 
 def test_whitelist_names(tmp_path: Path) -> None:
     registry, _, _ = _write_registry(tmp_path)
-    assert registry.names() == ["list_snapshots", "submit_load_order"]
+    # §9.5 (2026-11):submit_alias_draft 加入白名单(同样只产草稿不落盘)
+    assert registry.names() == ["list_snapshots", "submit_alias_draft", "submit_load_order"]
     for gone in ("apply_fix", "preview_fix", "rollback", "add_user_rules", "remove_user_rules", "sort_load_order"):
         assert gone not in registry.names()
 

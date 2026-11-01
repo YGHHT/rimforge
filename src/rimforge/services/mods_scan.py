@@ -53,6 +53,7 @@ def parse_about(about_path: Path, source: str) -> dict[str, object] | None:
         "name": _text(root, "name") or about_path.parent.parent.name,
         "author": _text(root, "author"),
         "version": versions[-1] if versions else "",
+        "description": _text(root, "description"),
         "source": source,
         "dependencies": _referenced(root, "modDependencies"),
         "load_after": _referenced(root, "loadAfter"),

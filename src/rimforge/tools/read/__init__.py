@@ -59,6 +59,14 @@ class GetGroupModsArgs(BaseModel):
     group_name: str
 
 
+class GetAliasBriefArgs(BaseModel):
+    limit: int = Field(default=100, ge=1, le=300)
+
+
+class GetLanguagePacksArgs(BaseModel):
+    pass
+
+
 class ReadContext:
     """Everything read tools need to answer queries."""
 
@@ -72,6 +80,8 @@ class ReadContext:
         rules_db: Any | None = None,
         user_data: Any | None = None,
         groups: Any | None = None,
+        texture: Any | None = None,
+        language_packs: Any | None = None,
     ) -> None:
         self.mods = mods
         self.active_ids = active_ids
@@ -81,6 +91,8 @@ class ReadContext:
         self.rules_db = rules_db
         self.user_data = user_data
         self.groups = groups
+        self.texture = texture
+        self.language_packs = language_packs
 
     def merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, EffectiveRules]:
         """Per-mod rules including persisted user rules."""
@@ -217,6 +229,91 @@ def register_read_tools(
         payload["groups"] = member_groups
         return payload
 
+    def get_sort_brief() -> dict[str, Any]:
+        """R11:外部 AI 一次调用拿到排序全景(顺序 + 健康摘要),替代多次组合查询。"""
+        order: list[dict[str, Any]] = []
+        for position, pid in enumerate(context.active_ids, start=1):
+            mod = context.mods.get(pid)
+            order.append(
+                {
+                    "position": position,
+                    "package_id": pid,
+                    "name": mod.name if mod is not None else pid,
+                    "source": mod.source.value if mod is not None else "unknown",
+                }
+            )
+        issues = diagnose_load_order(context.active_ids, context.mods, context.merged_rules())
+        by_severity: dict[str, int] = {}
+        by_type: dict[str, int] = {}
+        for issue in issues:
+            severity_key = issue.severity.value if hasattr(issue.severity, "value") else str(issue.severity)
+            by_severity[severity_key] = by_severity.get(severity_key, 0) + 1
+            by_type[issue.type] = by_type.get(issue.type, 0) + 1
+        return {
+            "count": len(context.active_ids),
+            "version_token": str(len(context.active_ids)),
+            "order": order,
+            "issues_total": len(issues),
+            "issues_by_severity": by_severity,
+            "issues_by_type": by_type,
+            "user_rule_count": sum(len(items) for items in context.user_rules.values()),
+            "snapshot_count": len(context.snapshots.list()) if context.snapshots is not None else 0,
+        }
+
+    def get_texture_status() -> dict[str, Any]:
+        """贴图管线只读状态:todds 就绪与否、任务进度、最近一次运行摘要。"""
+        if context.texture is None:
+            raise RimForgeError(ErrorCode.NOT_FOUND, "texture pipeline is not wired into this context")
+        last_run = (context.texture.history_list(limit=1).get("items") or [None])[0]
+        return {
+            "todds": context.texture.todds_status(),
+            "task": context.texture.task_status(),
+            "last_run": last_run,
+        }
+
+    def get_alias_brief(limit: int = 100) -> dict[str, Any]:
+        """别名生成任务输入 (RimCrow mod_alias_generation 语义,SJMCL 响应瘦身)。
+
+        每条只带 package_id/name/author/截断后的 description 以及用户已手工
+        维护的 alias/note——AI 应跳过已有别名或在其基础上改写,而不是清空。
+        """
+        user_records = context.user_data.all() if context.user_data is not None else {}
+        mods = sorted(context.mods.values(), key=lambda mod: mod.package_id)
+        items: list[dict[str, Any]] = []
+        for mod in mods:
+            record = user_records.get(mod.package_id) or {}
+            description = (mod.description or "").strip()
+            truncated = description[:400]
+            items.append(
+                {
+                    "package_id": mod.package_id,
+                    "name": mod.name,
+                    "author": mod.author,
+                    "description": truncated + ("…" if len(description) > 400 else ""),
+                    "alias": str(record.get("alias") or ""),
+                    "note": str(record.get("note") or ""),
+                }
+            )
+        return {"items": items[:limit], "total": len(items), "truncated": len(items) > limit}
+
+    def get_language_packs() -> dict[str, Any]:
+        """语言包清单 + 翻译归属判定 (RimCrow language_pack_ownership 语义)。"""
+        if context.language_packs is None:
+            raise RimForgeError(ErrorCode.NOT_FOUND, "language pack service is not wired into this context")
+        raw = {
+            pid: {
+                "package_id": mod.package_id,
+                "name": mod.name,
+                "path": str(mod.path) if mod.path is not None else "",
+                "dependencies": list(mod.dependencies),
+                "load_after": list(mod.load_after),
+            }
+            for pid, mod in context.mods.items()
+        }
+        packs = context.language_packs.scan(raw)
+        return {"items": list(packs.values()), "count": len(packs)}
+
+
     def get_group_mods(group_name: str) -> dict[str, Any]:
         if context.groups is None:
             raise RimForgeError(ErrorCode.NOT_FOUND, "groups are not wired into this context")
@@ -242,6 +339,33 @@ def register_read_tools(
         ToolSpec(name="get_rules_db_status", description="Return community rules database status (installed, entries, freshness).", handler=get_rules_db_status, scopes=read_only),
         ToolSpec(name="get_mod_user_data", description="Return per-mod user data: alias, tags, color, note, custom type and groups.", handler=get_mod_user_data, input_model=GetModInfoArgs, scopes=read_only),
         ToolSpec(name="get_group_mods", description="Return the mod list of one user group.", handler=get_group_mods, input_model=GetGroupModsArgs, scopes=read_only),
+        ToolSpec(name="get_sort_brief", description="One-shot load-order brief: ordered mods plus issue summary (R11).", handler=get_sort_brief, scopes=read_only),
+        ToolSpec(name="get_texture_status", description="Return texture pipeline status: todds availability, task progress, last run summary.", handler=get_texture_status, scopes=read_only),
+        ToolSpec(
+            name="get_alias_brief",
+            description=(
+                "One-shot mod inventory for AI alias generation (RimCrow semantics). "
+                "Each item carries package_id, name, author, a truncated description and the "
+                "user's current alias/note — generate friendly aliases and newbie-oriented notes "
+                "per package_id, keep [author]/(Continued) style metadata brackets, never fabricate, "
+                "leave fields empty when information is insufficient. Submit results with "
+                "submit_alias_draft (draft; the user reviews and applies in the UI)."
+            ),
+            handler=get_alias_brief,
+            input_model=GetAliasBriefArgs,
+            scopes=read_only,
+        ),
+        ToolSpec(
+            name="get_language_packs",
+            description=(
+                "List detected translation language packs with their supported language codes and "
+                "inferred target mods (owners) plus confidence (high/medium/low/unknown). Owners come "
+                "from the pack's About.xml dependencies/loadAfter; low confidence is informational only."
+            ),
+            handler=get_language_packs,
+            input_model=GetLanguagePacksArgs,
+            scopes=read_only,
+        ),
     ]
 
     for spec in specs:
