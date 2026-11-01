@@ -14,7 +14,7 @@
     <div class="rounded-md border border-border-base bg-bg-surface p-3">
       <div class="mb-2 flex items-center">
         <span class="text-xs font-bold">概览</span>
-        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="refresh">刷新</button>
+        <button class="ml-auto flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="refresh"><AppIcon name="refresh" :size="11" />刷新</button>
       </div>
       <div class="grid grid-cols-2 gap-2 text-center lg:grid-cols-4">
         <div class="rounded bg-bg-muted p-2">
@@ -52,17 +52,17 @@
         <span class="text-xs font-bold">AI 排序</span>
         <button
           type="button"
-          class="rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold hover:bg-bg-hover"
+          class="flex items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold hover:bg-bg-hover"
           title="MCP 服务状态与密钥管理"
           @click="ui.navigate('settings', { tab: 'mcp' })"
         >
-          MCP {{ mcpStatus.running ? `运行中 :${mcpStatus.port}` : '未启用' }}
+          <AppIcon name="plug" :size="11" />MCP {{ mcpStatus.running ? `运行中 :${mcpStatus.port}` : '未启用' }}
         </button>
         <div class="ml-auto flex gap-1">
-          <button v-if="pendingPlans.length" type="button" class="rounded bg-accent-primary px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="ui.navigate('sorting')">
-            去排序页确认
+          <button v-if="pendingPlans.length" type="button" class="flex items-center gap-1 rounded bg-accent-primary px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="ui.navigate('sorting')">
+            <AppIcon name="check" :size="12" />去排序页确认
           </button>
-          <button type="button" class="rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="auditOpen = true">审计</button>
+          <button type="button" class="flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" title="MCP 调用审计记录" @click="auditOpen = true"><AppIcon name="eye" :size="11" />审计</button>
         </div>
       </div>
       <div class="mt-2 space-y-1 text-[0.65rem]">
@@ -80,7 +80,7 @@
     <div class="flex min-h-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface">
       <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
         <span class="text-xs font-bold">最近快照</span>
-        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('sorting')">全部快照 →</button>
+        <button class="ml-auto flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('sorting')"><AppIcon name="history" :size="11" />全部快照</button>
       </div>
       <div class="flex-1 overflow-auto p-2">
         <div
@@ -122,6 +122,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { call } from '../lib/bridge'
+import AppIcon from '../components/AppIcon.vue'
 
 const modStore = useModStore()
 const ui = useUiStore()

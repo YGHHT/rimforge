@@ -136,8 +136,8 @@ export default {
       current: '当前 {size}px，重启后保持',
       theme: '主题',
       dark: '深色',
-      light: '浅色（待接入）',
-      desc: '界面遵循扁平实心面板风格：无装饰动画、无玻璃拟态、五色语义色板。密度调节待接入。',
+      light: '浅色',
+      desc: '界面遵循扁平实心面板风格：无装饰动画、无玻璃拟态、五色语义色板。支持字号与密度调节。',
       small: '小 16',
       standard: '标准 18',
       large: '大 20',
@@ -173,7 +173,7 @@ export default {
     advanced: {
       dataDir: '数据目录',
       dataPath: 'data/（ModsConfig.xml、快照、MCP 密钥）',
-      debug: '调试模式（devtools 与详细日志，待接入）',
+      debug: '调试模式（devtools 与详细日志）',
     },
     about: {
       version: 'v{version}',

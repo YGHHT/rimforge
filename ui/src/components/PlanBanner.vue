@@ -9,9 +9,9 @@
     <span class="text-xs font-bold">待确认 {{ plans.length }} 个 AI 草稿</span>
     <span class="min-w-0 truncate text-[0.65rem] text-text-subtle">{{ summaryText }}</span>
     <div class="ml-auto flex shrink-0 gap-1">
-      <button type="button" class="rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold hover:bg-bg-hover" @click="listOpen = true">查看</button>
-      <button type="button" class="rounded bg-accent-success px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-success hover:bg-accent-success/90" @click="apply(plans[0])">应用</button>
-      <button type="button" class="rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover" @click="ignore(plans[0])">忽略</button>
+      <button type="button" class="flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold hover:bg-bg-hover" @click="listOpen = true"><AppIcon name="eye" :size="11" />查看</button>
+      <button type="button" class="flex items-center gap-1 rounded bg-accent-success px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-success hover:bg-accent-success/90" @click="apply(plans[0])"><AppIcon name="check" :size="11" />应用</button>
+      <button type="button" class="flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover" @click="ignore(plans[0])"><AppIcon name="x" :size="11" />忽略</button>
     </div>
   </div>
 
@@ -135,6 +135,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { toast, toastAction } from '../lib/toast'
+import AppIcon from './AppIcon.vue'
 
 const modStore = useModStore()
 

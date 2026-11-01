@@ -1,10 +1,17 @@
 <template>
   <footer class="flex h-7 shrink-0 items-center gap-4 rounded-md border border-border-base bg-bg-surface px-3 text-[0.65rem] text-text-dim">
-    <span>{{ t('footer.taskQueue') }} · {{ t('common.idle') }}</span>
-    <button type="button" class="hover:text-text-main" @click="ui.navigate('sorting')">
+    <span class="flex items-center gap-1">
+      任务队列 ·
+      <span :class="activityClass">{{ activityLabel }}</span>
+    </span>
+    <button type="button" class="flex items-center gap-1 hover:text-text-main" @click="ui.navigate('sorting')">
+      <AppIcon name="scan" :size="11" />
       {{ modStore.isScanning ? t('common.scanning') : t('footer.scanReady') }}
     </button>
-    <span>{{ t('footer.gameNotRunning') }}</span>
+    <span class="flex items-center gap-1" :class="system.game_running ? 'text-accent-success' : ''">
+      <AppIcon name="play" :size="10" />
+      游戏 · {{ system.game_running ? '运行中' : '未运行' }}
+    </span>
 
     <button
       type="button"
@@ -20,25 +27,45 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
+import { call } from '../lib/bridge'
+import AppIcon from './AppIcon.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
 const t = inject('t', (k) => k)
+
+// 真实后台状态:游戏进程(tasklist) + 任务队列活动(扫描/贴图管线),5 秒轮询
+const system = ref({ game_running: false, activity: 'idle' })
+
+const ACTIVITY_TEXT = { scanning: '扫描中', texture: '贴图生成中', idle: '空闲' }
+const activityLabel = computed(() => ACTIVITY_TEXT[system.value.activity] || '空闲')
+const activityClass = computed(() =>
+  system.value.activity === 'idle' ? 'text-text-subtle' : 'text-accent-warn font-bold'
+)
+
+async function refreshSystem() {
+  const res = await call('system_status')
+  if (res?.ok) system.value = { game_running: !!res.game_running, activity: res.activity }
+}
 
 // 真实数据源与顶栏/设置 MCP 标签一致（modStore.mcp），并轻量轮询保持准确
 const mcpRunning = computed(() => !!modStore.mcp?.running)
 const mcpPort = computed(() => modStore.mcp?.port || 18971)
 
 let pollTimer = null
+let systemTimer = null
 onMounted(() => {
   void modStore.mcpRefreshStatus()
+  void refreshSystem()
   pollTimer = setInterval(() => void modStore.mcpRefreshStatus(), 5000)
+  systemTimer = setInterval(() => void refreshSystem(), 5000)
 })
 onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
+  if (systemTimer) clearInterval(systemTimer)
 })
 
 function openMcp() {

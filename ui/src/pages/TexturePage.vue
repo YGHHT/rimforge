@@ -2,13 +2,85 @@
   <div class="flex h-full w-full flex-col gap-1 overflow-auto p-1">
     <div class="flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
       <span class="text-xs font-bold">贴图优化</span>
-      <span class="text-[0.65rem] text-text-subtle">逐模组无损压缩,不动像素数据(已优化 = 处理过且模组未被外部改过)</span>
+      <span class="text-[0.65rem] text-text-subtle">PNG → DDS/ZSTD 完整管线(todds 编码);原图永不改动,输出为同目录旁路文件</span>
+      <span
+        class="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+        :class="toddsState.installed ? 'bg-accent-success/15 text-accent-success' : 'bg-accent-warn/15 text-accent-warn'"
+        title="todds 是 DDS 编码引擎,首次使用需下载(仅 Windows)"
+      >
+        <AppIcon :name="toddsState.installed ? 'check' : 'download'" :size="11" />
+        todds {{ todddsState.installed ? todddsState.version || '已就绪' : '未下载' }}
+      </span>
       <button
-        class="ml-auto rounded bg-bg-muted px-3 py-1 text-[0.7rem] hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-40"
-        :disabled="running"
+        v-if="!toddsState.installed"
+        type="button"
+        class="flex items-center gap-1 rounded bg-accent-primary px-2.5 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+        :disabled="toddsDownloading"
+        @click="downloadTodds"
+      ><AppIcon name="download" :size="11" />{{ toddsWithText }}</button>
+      <button
+        class="ml-auto flex items-center gap-1 rounded bg-bg-muted px-3 py-1 text-[0.7rem] hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+        :disabled="task.running"
         title="处理中禁用(统计数字不与处理状态打架)"
         @click="loadMetrics"
-      >刷新统计</button>
+      ><AppIcon name="refresh" :size="12" />刷新统计</button>
+    </div>
+
+    <!-- 选项卡:变更即存 settings.json,生成时按已存选项执行 -->
+    <div class="rounded-md border border-border-base bg-bg-surface p-3">
+      <div class="mb-2 flex items-center gap-2">
+        <span class="text-xs font-bold">管线选项</span>
+        <span class="text-[0.6rem] text-text-subtle">变更自动保存;点击「生成」按当前选项执行</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2 text-[0.7rem] lg:grid-cols-4">
+        <label class="flex flex-col gap-1">
+          <span class="text-[0.6rem] font-bold text-text-subtle">输出格式</span>
+          <select v-model="options.output_format" class="rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.7rem]" @change="saveOptions">
+            <option value="dds">DDS(推荐,游戏 1.6+ 原生读取)</option>
+            <option value="zstd">DDS.ZSTD(更省磁盘,需 Image Opt)</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-[0.6rem] font-bold text-text-subtle">缩放比例</span>
+          <select v-model="scaleText" class="rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.7rem]" @change="saveOptions">
+            <option value="1">不缩放(最稳,不损画质)</option>
+            <option value="0.8">80%(轻度)</option>
+            <option value="0.75">75%(轻度)</option>
+            <option value="0.6">60%(均衡,推荐)</option>
+            <option value="0.5">50%(均衡,推荐)</option>
+            <option value="0.4">40%(激进)</option>
+            <option value="0.25">25%(非常激进)</option>
+            <option value="0.2">20%(非常激进)</option>
+          </select>
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-[0.6rem] font-bold text-text-subtle">最小清晰度(缩放下限,px)</span>
+          <input v-model.number="options.max_size" type="number" min="0" step="16" class="rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.7rem]" @change="saveOptions" />
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-[0.6rem] font-bold text-text-subtle">处理方式</span>
+          <select v-model="options.process_mode" class="rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.7rem]" @change="saveOptions">
+            <option value="scaled_only_overwrite">覆盖生成(推荐)</option>
+            <option value="all_skip_existing">增量补齐(只补缺失)</option>
+            <option value="all_overwrite">全部覆盖</option>
+          </select>
+        </label>
+      </div>
+      <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.65rem] text-text-dim">
+        <label class="flex items-center gap-1.5">
+          <input v-model="options.generate_mipmaps" type="checkbox" @change="saveOptions" />
+          生成 Mipmap(远距离更平滑,体积略增)
+        </label>
+        <label class="flex items-center gap-1.5" title="过小(<最小清晰度)或过大(>2048px)的源图保留原尺寸不缩放">
+          <input v-model="options.skip_small_textures" type="checkbox" @change="saveOptions" />
+          跳过超范围贴图
+        </label>
+        <label class="flex items-center gap-1.5" title="启动游戏前同步补齐启用列表的贴图输出(首次可能较久,完成后再启动)">
+          <input v-model="autoBeforeLaunch" type="checkbox" @change="saveAutoBeforeLaunch" />
+          启动游戏前自动补齐
+        </label>
+        <span class="text-[0.6rem] text-text-subtle">遮罩贴图(*_m.png)恒定原尺寸生成,不参与缩放。</span>
+      </div>
     </div>
 
     <div class="grid grid-cols-4 gap-1">
@@ -26,7 +98,7 @@
       </div>
       <div class="rounded-md border border-border-base bg-bg-surface p-3 text-center">
         <div class="text-lg font-bold text-accent-danger">{{ metrics.failed_mods ?? 0 }}</div>
-        <div class="text-[0.6rem] text-text-subtle">失败</div>
+        <div class="text-[0.6rem] text-text-subtle">上次运行失败项</div>
       </div>
     </div>
 
@@ -41,115 +113,300 @@
           >
             <input v-model="checked" type="checkbox" :value="item.package_id" />
             <span class="truncate">{{ item.name || item.package_id }}</span>
-            <span class="ml-auto text-[0.6rem]" :class="item.status === 'optimized' ? 'text-accent-success' : 'text-accent-warn'">
-              {{ item.status_label }}
+            <span class="shrink-0 text-[0.6rem] text-text-subtle" title="PNG 源图 · DDS 输出 · ZSTD 输出">
+              PNG {{ item.png_count }} · DDS {{ item.dds_count }} · ZSTD {{ item.zstd_count }}
             </span>
+            <span class="ml-auto shrink-0 text-[0.6rem]" :class="statusClass(item.status)">{{ item.status_label }}</span>
           </label>
           <div v-if="!(metrics.items || []).length" class="py-6 text-center text-[0.65rem] text-text-subtle">暂无数据——点击「刷新统计」</div>
         </div>
       </div>
-      <div class="flex w-[320px] shrink-0 flex-col rounded-md border border-border-base bg-bg-surface p-3">
-        <div class="mb-2 text-xs font-bold">处理选项</div>
-        <label class="mb-1 flex items-center gap-2 text-[0.7rem]">
-          <input v-model="dryRun" type="checkbox" /> 干跑(只列出将处理的文件)
-        </label>
-        <p class="mb-2 text-[0.6rem] text-text-subtle">完整 DDS/ZSTD 管线在后续版本开放。</p>
+      <div class="flex w-[340px] shrink-0 flex-col rounded-md border border-border-base bg-bg-surface p-3">
+        <div class="mb-2 text-xs font-bold">执行</div>
         <button
-          class="rounded bg-bg-active px-3 py-1.5 text-[0.7rem] font-bold hover:opacity-80 disabled:opacity-40"
-          :disabled="!checked.length || running"
-          @click="startBatch"
-        >{{ running ? '处理中…' : dryRun ? `预演选中（${checked.length}）` : `处理选中（${checked.length}）` }}</button>
+          class="flex items-center justify-center gap-1 rounded bg-bg-active px-3 py-1.5 text-[0.7rem] font-bold hover:opacity-80 disabled:opacity-40"
+          :disabled="!checked.length || task.running || !toddsState.installed"
+          :title="toddsState.installed ? '按当前选项生成所选模组的贴图输出' : '先下载 todds 工具'"
+          @click="startGenerate"
+        ><AppIcon name="play" :size="12" />{{ task.running ? '处理中…' : `生成选中（${checked.length}）` }}</button>
         <button
-          v-if="running"
+          v-if="task.running"
           type="button"
-          class="mt-1 rounded bg-bg-muted px-3 py-1 text-[0.7rem] text-accent-warn hover:bg-bg-hover"
-          title="软停:当前模组跑完即停,已处理的保留"
-          @click="cancelRequested = true"
-        >取消</button>
-
-        <!-- 进度行:第 k/N · 当前:模组名 + spinner(在跑 = 没死) -->
-        <div v-if="running" class="mt-2 flex items-center gap-2 rounded bg-bg-deep p-2 text-[0.65rem]">
-          <span class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-accent-primary border-t-transparent"></span>
-          <span class="min-w-0 flex-1 truncate">第 {{ progressIndex }} / {{ progressTotal }} 个 · 当前:{{ progressName }}</span>
+          class="mt-1 flex items-center justify-center gap-1 rounded bg-bg-muted px-3 py-1 text-[0.7rem] text-accent-warn hover:bg-bg-hover"
+          title="软停:当前批次跑完即停,已生成的保留"
+          @click="cancelGenerate"
+        ><AppIcon name="x" :size="12" />取消</button>
+        <div class="mt-2 grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            class="flex items-center justify-center gap-1 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover disabled:opacity-40"
+            :disabled="!checked.length || task.running"
+            title="删除所选模组已生成的 DDS/ZSTD 输出(原图不动)"
+            @click="cleanSelected"
+          ><AppIcon name="trash" :size="11" />清理选中输出</button>
+          <button
+            type="button"
+            class="flex items-center justify-center gap-1 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover disabled:opacity-40"
+            :disabled="task.running"
+            title="扫描全部已装模组,删除没有对应源 PNG 的孤立输出"
+            @click="cleanOrphans"
+          ><AppIcon name="scan" :size="11" />清理孤立输出</button>
         </div>
+        <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">
+          生成前建议关闭游戏(避免文件占用)。ZSTD 需安装 Image Opt 模组才能被游戏读取;旧版本游戏读 DDS 需 Graphics Settings+。
+        </p>
 
-        <div v-if="lastResult" class="mt-2 max-h-48 overflow-auto rounded bg-bg-deep p-2 text-[0.6rem]">
-          <div v-for="(line, index) in lastResult" :key="index" class="truncate" :class="line.includes('失败') ? 'text-accent-danger' : ''">{{ line }}</div>
+        <!-- 进度:批次信息 + 日志(在跑 = 没死) -->
+        <div v-if="task.running" class="mt-2 rounded bg-bg-deep p-2 text-[0.65rem]">
+          <div class="flex items-center gap-2">
+            <span class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-accent-primary border-t-transparent"></span>
+            <span class="min-w-0 flex-1 truncate">{{ task.message }}</span>
+            <span class="shrink-0 font-bold">{{ task.progress }}%</span>
+          </div>
+          <div class="mt-1.5 h-1.5 overflow-hidden rounded bg-bg-active">
+            <div class="h-full rounded bg-accent-primary transition-all" :style="{ width: `${task.progress}%` }"></div>
+          </div>
         </div>
+        <div v-if="task.logs.length" class="mt-2 max-h-40 overflow-auto rounded bg-bg-deep p-2 text-[0.6rem]">
+          <div v-for="(line, index) in task.logs" :key="index" class="truncate" :class="line.includes('失败') ? 'text-accent-danger' : ''">{{ line }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 历史记录:最近 3 次运行 -->
+    <div class="rounded-md border border-border-base bg-bg-surface p-3">
+      <div class="mb-1.5 flex items-center gap-2">
+        <span class="text-xs font-bold">运行历史</span>
+        <span class="text-[0.6rem] text-text-subtle">最近 {{ history.length }} 次;完整记录在 data/texture/history/</span>
+        <button type="button" class="ml-auto flex items-center rounded p-0.5 text-text-subtle hover:bg-bg-hover hover:text-text-main" title="刷新历史" @click="loadHistory"><AppIcon name="refresh" :size="11" /></button>
+      </div>
+      <div v-if="!history.length" class="text-center text-[0.65rem] text-text-subtle">还没有运行记录</div>
+      <div v-for="run in history" :key="run.file" class="mb-1 flex items-center gap-2 rounded border border-border-base/50 bg-bg-muted px-2 py-1 text-[0.65rem]">
+        <span class="shrink-0 font-bold" :class="run.status === 'done' ? 'text-accent-success' : run.status === 'failed' ? 'text-accent-danger' : 'text-accent-warn'">
+          {{ statusLabel(run.status) }}
+        </span>
+        <span class="shrink-0 text-text-subtle">{{ formatStamp(run.finished_at) }}</span>
+        <span class="min-w-0 flex-1 truncate text-text-dim">{{ run.message }}</span>
+        <span class="shrink-0 text-[0.6rem] text-text-subtle">
+          生成 {{ run.totals?.generated ?? 0 }}<template v-if="run.totals?.zstd"> · ZSTD {{ run.totals.zstd }}</template><template v-if="run.totals?.failed"> · 失败 {{ run.totals.failed }}</template>
+        </span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-// 贴图批处理(§9 细则):进度行 + 软停取消(当前模组跑完即停,保留已处理,不整批回滚)
-// + 干跑同进度行(按钮「预演选中」,行前缀 [预演])+ 失败行带原因 + 处理中刷新统计禁用。
-import { ref } from 'vue'
+// 贴图优化中心(完整 DDS/ZSTD 管线,RimCrow 语义):
+// todds 自动下载 → 选项即存 → 分桶生成(遮罩/最小清晰度/回退) → ZSTD → 清理/历史。
+// 后端在 texture_pipeline.py;本页只发指令 + 轮询任务状态。
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
+import { useConfirmStore } from '../stores/confirm'
+import AppIcon from '../components/AppIcon.vue'
 
 const modStore = useModStore()
+const confirm = useConfirmStore()
+
 const metrics = ref({})
 const checked = ref([])
-const dryRun = ref(true)
-const running = ref(false)
-const cancelRequested = ref(false)
-const lastResult = ref(null)
-const progressIndex = ref(0)
-const progressTotal = ref(0)
-const progressName = ref('')
+const todddsState = ref({ installed: false, version: '', path: '' })
+const todddsDownloading = ref(false)
+const history = ref([])
+const task = reactive({ running: false, progress: 0, message: '', logs: [] })
+const autoBeforeLaunch = ref(false)
+const options = reactive({
+  output_format: 'dds',
+  generate_mipmaps: true,
+  scale_factor: 1.0,
+  max_size: 128,
+  process_mode: 'scaled_only_overwrite',
+  skip_small_textures: true,
+})
 
-async function loadMetrics() {
-  const res = await modStore.textureMetrics()
-  if (res) metrics.value = res
+// select 用字符串值,写回 options 时转数字
+const scaleText = computed({
+  get: () => String(options.scale_factor),
+  set: (value) => {
+    options.scale_factor = Number(value) || 1.0
+  },
+})
+
+const todddsWithText = computed(() => (todddsDownloading.value ? '下载中…' : '下载 todds'))
+
+const STATUS_TEXT = { done: '完成', failed: '失败', cancelled: '已取消', running: '运行中' }
+
+function statusLabel(status) {
+  return STATUS_TEXT[status] || status
 }
 
-async function startBatch() {
-  const targets = [...checked.value]
-  const nameOf = (pid) => (metrics.value.items || []).find((item) => item.package_id === pid)?.name || pid
-  running.value = true
-  cancelRequested.value = false
-  progressTotal.value = targets.length
-  const lines = []
-  let done = 0
-  let failed = 0
-  for (const pid of targets) {
-    if (cancelRequested.value) break // 软停:当前模组已跑完才到这里
-    progressIndex.value = done + 1
-    progressName.value = nameOf(pid)
-    if (dryRun.value) {
-      const item = (metrics.value.items || []).find((entry) => entry.package_id === pid)
-      lines.push(`[预演] ${nameOf(pid)}: ${item?.files ?? '?'} 个文件将被无损压缩`)
-      done += 1
-      continue
-    }
-    const res = await call('optimize_textures', pid)
-    if (res?.ok) {
-      lines.push(`${nameOf(pid)}: ${res.files} 个文件,节省 ${formatBytes(res.saved)}`)
-      done += 1
-    } else {
-      failed += 1
-      // 失败行带原因(权限/格式/磁盘/占用),持久显示在日志里
-      lines.push(`${nameOf(pid)}: 失败——${res?.error?.message || '未知原因'}`)
-    }
-  }
-  if (cancelRequested.value) {
-    lines.push(`已取消:完成 ${done} / 共 ${targets.length}(失败 ${failed})`)
-  }
-  running.value = false
-  lastResult.value = lines
-  if (cancelRequested.value) toast.warning('已取消,已处理的模组保留结果')
-  else toast.success(dryRun.value ? '预演完成(未改动文件)' : '处理完成')
-  await loadMetrics()
+function statusClass(status) {
+  return (
+    {
+      optimized: 'text-accent-success',
+      partial: 'text-accent-warn',
+      pending: 'text-text-subtle',
+    }[status] || 'text-text-subtle'
+  )
+}
+
+function formatStamp(seconds) {
+  if (!seconds) return '—'
+  return new Date(seconds * 1000).toLocaleString()
 }
 
 function formatBytes(value) {
   const bytes = Number(value) || 0
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${bytes} B`
 }
 
-loadMetrics()
+async function loadMetrics() {
+  const res = await modStore.textureMetrics()
+  if (res) {
+    metrics.value = res
+    if (res.todds) todddsState.value = res.todds
+  }
+}
+
+async function loadOptions() {
+  const res = await call('texture_options_get')
+  if (res?.ok) {
+    Object.assign(options, res.options || {})
+    autoBeforeLaunch.value = !!res.auto_before_launch
+  }
+}
+
+async function saveOptions() {
+  const res = await call('texture_options_set', { ...options })
+  if (res?.ok) Object.assign(options, res.options || {})
+  else if (res?.error) toast.error(res.error.message)
+}
+
+async function saveAutoBeforeLaunch() {
+  const res = await call('texture_options_set', null, autoBeforeLaunch.value)
+  if (res?.ok) autoBeforeLaunch.value = !!res.auto_before_launch
+}
+
+async function downloadTodds() {
+  todddsDownloading.value = true
+  const res = await call('texture_todds_download')
+  todddsDownloading.value = false
+  if (res?.ok) {
+    todddsState.value = res
+    toast.success(`todds 已就绪:${res.path}`)
+  } else if (res?.error) toast.error(res.error.message)
+}
+
+let pollTimer = null
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function applyTask(payload) {
+  task.running = !!payload.running
+  task.progress = payload.progress || 0
+  task.message = payload.message || ''
+  task.logs = payload.logs || []
+}
+
+function startPolling() {
+  stopPolling()
+  pollTimer = setInterval(async () => {
+    const res = await call('texture_generate_status')
+    const payload = res?.task
+    if (!payload) return
+    applyTask(payload)
+    if (!payload.running) {
+      stopPolling()
+      await Promise.all([loadMetrics(), loadHistory()])
+      if (payload.status === 'done') toast.success(payload.message || '贴图生成完成')
+      else if (payload.status === 'failed') toast.error(payload.message || '贴图生成失败')
+      else if (payload.status === 'cancelled') toast.warning('已取消,已生成的模组保留结果')
+    }
+  }, 1000)
+}
+
+async function startGenerate() {
+  const res = await call('texture_generate_start', checked.value)
+  if (res?.ok) {
+    applyTask(res.task || {})
+    startPolling()
+  } else if (res?.error) toast.error(res.error.message)
+}
+
+async function cancelGenerate() {
+  const res = await call('texture_generate_cancel')
+  if (!res?.ok && res?.message) toast.info(res.message)
+}
+
+async function cleanSelected() {
+  const ids = [...checked.value]
+  const preview = await call('texture_clean_preview', ids, true, false)
+  if (!preview?.ok) {
+    if (preview?.error) toast.error(preview.error.message)
+    return
+  }
+  if (!preview.count) {
+    toast.info('所选模组没有已生成的输出')
+    return
+  }
+  const ok = await confirm.ask({
+    title: '清理已生成的贴图输出?',
+    message: `将删除 ${preview.count} 个 DDS/ZSTD 文件(${formatBytes(preview.bytes)})。原图 PNG 不受影响,之后可随时重新生成。`,
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  const result = await call('texture_clean_execute', ids, true, false)
+  if (result?.ok) {
+    toast.success(`已删除 ${result.deleted} 个文件,释放 ${formatBytes(result.freed_bytes)}`)
+    await loadMetrics()
+  }
+}
+
+async function cleanOrphans() {
+  const preview = await call('texture_clean_preview', [], true, true)
+  if (!preview?.ok) {
+    if (preview?.error) toast.error(preview.error.message)
+    return
+  }
+  if (!preview.count) {
+    toast.info('没有孤立输出(所有输出都有对应源图)')
+    return
+  }
+  const ok = await confirm.ask({
+    title: '清理孤立贴图输出?',
+    message: `将删除 ${preview.count} 个没有对应源 PNG 的 DDS/ZSTD 文件(${formatBytes(preview.bytes)})。这些输出游戏不会读取,删除可释放空间。`,
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  const result = await call('texture_clean_execute', [], true, true)
+  if (result?.ok) toast.success(`已删除 ${result.deleted} 个文件,释放 ${formatBytes(result.freed_bytes)}`)
+}
+
+async function loadHistory() {
+  const res = await call('texture_history')
+  if (res) history.value = res.items || []
+}
+
+onMounted(async () => {
+  await Promise.all([loadMetrics(), loadOptions(), loadHistory()])
+  // 恢复可能仍在运行的任务(daemon 线程随进程存活,重开窗口少见但兜底)
+  const res = await call('texture_generate_status')
+  if (res?.task?.running) {
+    applyTask(res.task)
+    startPolling()
+  }
+})
+
+onBeforeUnmount(stopPolling)
 </script>

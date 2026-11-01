@@ -11,10 +11,11 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from .. import __version__
 from ..core.errors import ErrorCode, RimForgeError
 
 API_NEW = "https://rentry.co/api/new"
-USER_AGENT = "RimForge/0.1.0 (mod manager)"
+USER_AGENT = f"RimForge/{__version__} (mod manager)"
 MAX_TEXT = 500_000
 
 

@@ -18,8 +18,8 @@
           <option value="all">全部模组</option>
           <option value="active">仅启用</option>
         </select>
-        <button class="rounded bg-bg-active px-3 py-1.5 text-xs font-bold hover:opacity-80" @click="run">搜索</button>
-        <button type="button" class="rounded bg-bg-inset px-2 py-1.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" title="忽略目录/通配符,搜文本跳过 Textures 等大目录" @click="openIgnore">忽略规则</button>
+        <button class="flex items-center gap-1 rounded bg-bg-active px-3 py-1.5 text-xs font-bold hover:opacity-80" @click="run"><AppIcon name="search" :size="13" />搜索</button>
+        <button type="button" class="flex items-center gap-1 rounded bg-bg-inset px-2 py-1.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" title="忽略目录/通配符,搜文本跳过 Textures 等大目录" @click="openIgnore"><AppIcon name="filter" :size="12" />忽略规则</button>
       </div>
     </div>
     <div class="flex min-h-0 flex-1 gap-1">
@@ -47,7 +47,7 @@
       <div v-if="preview" class="flex w-[380px] shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="flex items-center gap-2 border-b border-border-base px-3 py-2 text-[0.7rem]">
           <span class="truncate font-bold">{{ preview.file }}</span>
-          <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 hover:bg-bg-hover" @click="preview = null">关闭</button>
+          <button class="ml-auto flex items-center rounded bg-bg-muted p-1 hover:bg-bg-hover" title="关闭预览" @click="preview = null"><AppIcon name="x" :size="12" /></button>
         </div>
         <div class="flex-1 overflow-auto p-2 text-[0.65rem]">
           <div class="mb-1 text-text-subtle">{{ preview.package_id }} 第 {{ preview.line }} 行</div>
@@ -74,13 +74,13 @@
               placeholder="如 Textures/ 或 **/node_modules/**"
               class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem]"
             />
-            <button type="button" class="rounded bg-bg-muted px-2 text-[0.65rem] text-accent-danger hover:bg-bg-hover" @click="ignoreDraft.splice(index, 1)">删</button>
+            <button type="button" class="flex items-center rounded bg-bg-muted px-1.5 text-accent-danger hover:bg-bg-hover" title="删除该行规则" @click="ignoreDraft.splice(index, 1)"><AppIcon name="trash" :size="12" /></button>
           </div>
-          <button type="button" class="mt-1 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ignoreDraft.push('')">添加一行</button>
+          <button type="button" class="mt-1 flex items-center gap-1 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ignoreDraft.push('')"><AppIcon name="plus" :size="12" />添加一行</button>
         </div>
         <div class="flex items-center gap-2 border-t border-border-base p-2">
           <span class="text-[0.6rem] text-text-subtle">保存后自动重跑当前查询</span>
-          <button type="button" class="ml-auto rounded bg-accent-primary px-3 py-1 text-[0.7rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="saveIgnore">保存</button>
+          <button type="button" class="ml-auto flex items-center gap-1 rounded bg-accent-primary px-3 py-1 text-[0.7rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="saveIgnore"><AppIcon name="save" :size="12" />保存</button>
         </div>
       </div>
     </div>
@@ -91,6 +91,7 @@
 import { ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
+import AppIcon from '../components/AppIcon.vue'
 
 const modStore = useModStore()
 const query = ref('')

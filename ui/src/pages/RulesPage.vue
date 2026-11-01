@@ -73,14 +73,16 @@
               >AI</span>
               <button
                 type="button"
-                class="shrink-0 text-[0.6rem] text-accent-cool underline"
+                class="flex shrink-0 items-center rounded p-0.5 text-accent-cool hover:bg-bg-hover"
+                title="编辑备注"
                 @click="startEdit(rule)"
-              >编辑</button>
+              ><AppIcon name="pencil" :size="11" /></button>
               <button
                 type="button"
-                class="shrink-0 text-[0.6rem] text-accent-danger underline"
+                class="flex shrink-0 items-center rounded p-0.5 text-accent-danger hover:bg-bg-hover"
+                title="删除规则"
                 @click="modStore.removeUserRule(rule.owner, rule.type, rule.target)"
-              >删除</button>
+              ><AppIcon name="trash" :size="11" /></button>
             </div>
             <p v-if="rule.reason" class="mt-0.5 truncate text-[0.6rem] text-text-subtle" :title="rule.reason">理由:{{ rule.reason }}</p>
             <div v-if="editing && editKey === `${rule.owner}|${rule.type}|${rule.target}`" class="mt-1 flex gap-1">
@@ -90,7 +92,7 @@
                 class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.65rem]"
                 @keydown.enter="saveEdit(rule)"
               />
-              <button type="button" class="rounded bg-bg-active px-2 text-[0.65rem] font-bold hover:opacity-80" @click="saveEdit(rule)">保存备注</button>
+              <button type="button" class="flex items-center gap-1 rounded bg-bg-active px-2 text-[0.65rem] font-bold hover:opacity-80" @click="saveEdit(rule)"><AppIcon name="save" :size="11" />保存备注</button>
               <button type="button" class="rounded bg-bg-muted px-2 text-[0.65rem]" @click="editing = false">取消</button>
             </div>
           </div>
@@ -102,9 +104,9 @@
             <span class="min-w-0 flex-1 truncate text-text-subtle">{{ rulesDbSummary }}</span>
             <button
               type="button"
-              class="shrink-0 rounded bg-bg-muted px-2 py-0.5 font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-2 py-0.5 font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
               @click="updateRulesDb"
-            >{{ rulesDbInfo?.installed ? '更新社区规则库' : '下载社区规则库' }}</button>
+            ><AppIcon name="download" :size="11" />{{ rulesDbInfo?.installed ? '更新社区规则库' : '下载社区规则库' }}</button>
           </div>
           <div
             v-for="(rule, index) in communityRules"
@@ -127,7 +129,7 @@
       <div v-if="conflicts.length" data-tour="rules-conflicts" data-explanation="规则冲突面板:两层规则互相矛盾时列在这里;点「刷新」重算" class="max-h-44 overflow-auto border-t border-border-base p-2">
         <div class="mb-1 flex items-center gap-2">
           <span class="text-[0.65rem] font-bold text-accent-danger">规则冲突（{{ conflicts.length }}）</span>
-          <button class="ml-auto rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] hover:bg-bg-hover" @click="modStore.loadRuleConflicts()">刷新</button>
+          <button class="ml-auto flex items-center rounded bg-bg-muted p-0.5 text-[0.6rem] hover:bg-bg-hover" title="重新计算规则冲突" @click="modStore.loadRuleConflicts()"><AppIcon name="refresh" :size="11" /></button>
         </div>
         <div v-for="conflict in conflicts" :key="conflict.id" class="mb-1 rounded border border-accent-danger/30 bg-accent-danger/5 p-1.5 text-[0.6rem]">
           <span class="rounded bg-accent-danger/15 px-1 font-bold">{{ conflict.type }}</span>
@@ -186,9 +188,9 @@
           </div>
           <button
             type="button"
-            class="w-full rounded-md bg-accent-primary/90 px-2 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
+            class="flex w-full items-center justify-center gap-1 rounded-md bg-accent-primary/90 px-2 py-1.5 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
             @click="addRule"
-          >添加规则</button>
+          ><AppIcon name="plus" :size="12" />添加规则</button>
           <p class="text-[0.65rem] leading-4 text-text-subtle">
             用户规则参与自动排序、冲突检测和 MCP 工具（get_mod_rules / diagnose_load_order）。
           </p>
@@ -206,14 +208,14 @@
             <div class="mt-2 flex gap-1">
               <button
                 type="button"
-                class="rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                 @click="locate(selected.owner)"
-              >定位所属模组</button>
+              ><AppIcon name="pin" :size="11" />定位所属模组</button>
               <button
                 type="button"
-                class="rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                 @click="locate(selected.target)"
-              >定位目标模组</button>
+              ><AppIcon name="pin" :size="11" />定位目标模组</button>
             </div>
             <p v-if="!targetKnown" class="mt-2 rounded-md border border-accent-warn/30 bg-accent-warn/10 p-1.5 text-[0.65rem] text-accent-warn">
               目标模组不在当前启用列表中。
@@ -230,6 +232,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
+import AppIcon from '../components/AppIcon.vue'
 
 const modStore = useModStore()
 const ui = useUiStore()

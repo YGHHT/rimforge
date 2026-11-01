@@ -199,3 +199,26 @@ label:has(input[type="checkbox"]) {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* ============================================================
+   界面密度(设置→外观):紧凑 / 标准 / 宽松
+   未分层规则优先于 Tailwind 的 @layer utilities,覆盖垂直内边距
+   ============================================================ */
+.density-compact .py-0\.5 { padding-top: 0; padding-bottom: 0; }
+.density-compact .py-1 { padding-top: 0.1rem; padding-bottom: 0.1rem; }
+.density-compact .py-1\.5 { padding-top: 0.15rem; padding-bottom: 0.15rem; }
+.density-compact .py-2 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.density-compact .py-2\.5 { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+.density-compact .py-3 { padding-top: 0.4rem; padding-bottom: 0.4rem; }
+.density-compact .py-4 { padding-top: 0.6rem; padding-bottom: 0.6rem; }
+.density-compact .p-2 { padding: 0.3rem; }
+.density-compact .p-3 { padding: 0.5rem; }
+.density-relaxed .py-0\.5 { padding-top: 0.2rem; padding-bottom: 0.2rem; }
+.density-relaxed .py-1 { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+.density-relaxed .py-1\.5 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.density-relaxed .py-2 { padding-top: 0.65rem; padding-bottom: 0.65rem; }
+.density-relaxed .py-2\.5 { padding-top: 0.8rem; padding-bottom: 0.8rem; }
+.density-relaxed .py-3 { padding-top: 0.95rem; padding-bottom: 0.95rem; }
+.density-relaxed .py-4 { padding-top: 1.25rem; padding-bottom: 1.25rem; }
+.density-relaxed .p-2 { padding: 0.65rem; }
+.density-relaxed .p-3 { padding: 0.95rem; }

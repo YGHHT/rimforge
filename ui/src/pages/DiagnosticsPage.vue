@@ -62,10 +62,10 @@
           >{{ tailing ? '● 实时' : '实时' }}</button>
           <button
             type="button"
-            class="rounded px-1.5 py-0.5 text-[0.6rem] text-text-subtle hover:bg-bg-hover"
+            class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6rem] text-text-subtle hover:bg-bg-hover"
             title="把归因后的日志摘要上传 rentry.org 并复制链接"
             @click="uploadRentry"
-          >上传</button>
+          ><AppIcon name="upload" :size="11" />上传</button>
         </div>
         <div class="flex-1 overflow-y-auto p-2">
           <p v-if="!modStore.logBlocks.length" class="p-4 text-center text-xs text-text-subtle">选择日志文件查看错误块。</p>
@@ -78,10 +78,10 @@
               <span class="ml-auto font-mono text-[0.6rem] text-text-subtle">行 {{ block.target_line }}</span>
               <button
                 type="button"
-                class="rounded px-1 text-[0.6rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center rounded px-1 text-[0.6rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
                 title="复制错误块"
                 @click="copyBlock(block)"
-              >复制</button>
+              ><AppIcon name="copy" :size="11" /></button>
             </div>
             <p class="mt-1 break-all text-[0.68rem] leading-4 text-text-main">{{ block.message }}</p>
             <pre v-if="block.details" class="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[0.6rem] leading-4 text-text-subtle">{{ block.details }}</pre>
@@ -169,7 +169,7 @@
             class="rounded bg-accent-success px-2 py-0.5 text-[0.6rem] font-bold text-on-accent-success hover:bg-accent-success/90"
             title="启用该模组及其已装依赖(产草稿,就地确认)"
             @click="startFix(mod, issue)"
-          >修复:启用 {{ mod }}</button>
+          ><span class="flex items-center gap-1"><AppIcon name="wrench" :size="11" />修复:启用 {{ mod }}</span></button>
           <button
             v-for="mod in unfixableMissing(issue)"
             :key="`m-${mod}`"
@@ -184,7 +184,7 @@
           <p class="font-bold">{{ fixPlan.plan.note }}</p>
           <p class="text-text-subtle">将启用 {{ fixPlan.to_enable.join('、') }};应用后自动重跑诊断。<span v-if="fixPlan.plan.changes.length" class="font-mono">{{ fixPlan.plan.changes.length }} 处变更</span></p>
           <div class="mt-1 flex gap-1">
-            <button type="button" class="rounded bg-accent-success px-2 py-0.5 font-bold text-on-accent-success hover:bg-accent-success/90" @click="applyFix">应用</button>
+            <button type="button" class="flex items-center gap-1 rounded bg-accent-success px-2 py-0.5 font-bold text-on-accent-success hover:bg-accent-success/90" @click="applyFix"><AppIcon name="check" :size="11" />应用</button>
             <button type="button" class="rounded bg-bg-muted px-2 py-0.5" @click="fixPlan = null">取消</button>
           </div>
         </div>
@@ -199,7 +199,7 @@
     <div v-else-if="active === 'log' && logSource === 'app'" class="flex-1 overflow-y-auto p-2">
       <div class="mb-2 flex items-center gap-2">
         <span class="text-[0.65rem] text-text-subtle">{{ modStore.appLog.path }}</span>
-        <button class="ml-auto rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="loadAppLog">刷新</button>
+        <button class="ml-auto flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="loadAppLog"><AppIcon name="refresh" :size="11" />刷新</button>
       </div>
       <pre class="whitespace-pre-wrap rounded-md bg-bg-deep p-2 font-mono text-[0.6rem] leading-4 text-text-dim">{{ appLogText || '暂无应用日志' }}</pre>
     </div>
@@ -226,6 +226,7 @@ import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const modStore = useModStore()
 const ui = useUiStore()

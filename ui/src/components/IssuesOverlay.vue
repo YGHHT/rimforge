@@ -9,7 +9,9 @@
         <p v-if="!modStore.issues.length" class="p-4 text-center text-text-subtle">没有发现问题。</p>
         <div v-for="issue in modStore.issues" :key="issue.id" class="mb-1.5 rounded-md border border-border-base bg-bg-muted p-2.5">
           <div class="flex items-center gap-1.5">
-            <span class="rounded px-1 text-[0.6rem] font-bold" :class="severityClass(issue.severity)">{{ severityLabel(issue.severity) }}</span>
+            <span class="flex items-center gap-0.5 rounded px-1 text-[0.6rem] font-bold" :class="severityClass(issue.severity)">
+              <AppIcon :name="issue.severity === 'error' ? 'x-circle' : issue.severity === 'warning' ? 'alert' : 'alert-circle'" :size="11" />{{ severityLabel(issue.severity) }}
+            </span>
             <span class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim">{{ issue.type }}</span>
           </div>
           <p class="mt-1 leading-4 text-text-main">{{ issue.message }}</p>
@@ -50,6 +52,7 @@ const emit = defineEmits(['update:open'])
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
+import AppIcon from './AppIcon.vue'
 
 const modStore = useModStore()
 const ui = useUiStore()

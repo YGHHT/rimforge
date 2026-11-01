@@ -25,9 +25,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import __version__
 from ..core.errors import ErrorCode, RimForgeError
 
-USER_AGENT = "RimForge/0.1.0 (mod manager)"
+USER_AGENT = f"RimForge/{__version__} (mod manager)"
 
 
 @dataclass(slots=True)

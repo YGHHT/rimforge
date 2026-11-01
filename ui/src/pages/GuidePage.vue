@@ -6,8 +6,8 @@
         RimWorld 模组管理器,MCP 一等公民——外部 AI 可读取模组状态、提交排序草稿(唯一写路径
         <code>submit_load_order</code>,落盘由你在 UI 确认)。
       </p>
-      <button type="button" class="mt-2 rounded bg-accent-primary px-3 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="replay">
-        重新播放功能引导
+      <button type="button" class="mt-2 flex items-center gap-1.5 rounded bg-accent-primary px-3 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="replay">
+        <AppIcon name="play" :size="13" />重新播放功能引导
       </button>
       <span v-if="unfinished" class="ml-2 text-[0.65rem] text-accent-warn">上次未完成——重播会从对应步骤继续</span>
     </div>
@@ -25,8 +25,8 @@
             <p class="text-xs font-bold">{{ item.displayName }}</p>
             <p class="text-[0.6rem] text-text-subtle">{{ item.desc }}</p>
           </div>
-          <button type="button" class="shrink-0 rounded bg-bg-active px-2 py-1 text-[0.65rem] font-bold hover:opacity-80" @click="play(item.name)">
-            {{ record[item.name] === 'done' ? '重播' : record[item.name] === 'skipped' ? '再看一次' : '播放' }}
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-active px-2 py-1 text-[0.65rem] font-bold hover:opacity-80" @click="play(item.name)">
+            <AppIcon name="play" :size="11" />{{ record[item.name] === 'done' ? '重播' : record[item.name] === 'skipped' ? '再看一次' : '播放' }}
           </button>
         </div>
       </div>
@@ -67,7 +67,7 @@
           <span class="text-xs font-bold">{{ step.title }}</span>
         </div>
         <p class="mt-1 text-[0.65rem] text-text-subtle">{{ step.body }}</p>
-        <button type="button" class="mt-1.5 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="step.run">{{ step.action }}</button>
+        <button type="button" class="mt-1.5 flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="step.run">{{ step.action }}<AppIcon name="chevron-right" :size="11" /></button>
       </div>
     </div>
 
@@ -105,6 +105,7 @@ import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
 import { TUTORIAL_LIST } from '../lib/tutorials'
 import { toast } from '../lib/toast'
+import AppIcon from '../components/AppIcon.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()

@@ -29,6 +29,7 @@ export const PAGE_GROUPS = [
 const FONT_KEY = 'rimforge.fontPx'
 const LOCALE_KEY = 'rimforge.locale'
 const THEME_KEY = 'rimforge.theme'
+const DENSITY_KEY = 'rimforge.density'
 const SORT_COLS_KEY = 'rimforge.sortCols'
 
 const DEFAULT_SORT_COLS = { details: true, inactive: true, active: true, sidebar: true }
@@ -69,6 +70,15 @@ function loadTheme() {
   }
 }
 
+function loadDensity() {
+  try {
+    const value = localStorage.getItem(DENSITY_KEY)
+    return value === 'compact' || value === 'relaxed' ? value : 'standard'
+  } catch {
+    return 'standard'
+  }
+}
+
 export const useUiStore = defineStore('ui', {
   state: () => ({
     activePage: 'sorting',
@@ -78,6 +88,7 @@ export const useUiStore = defineStore('ui', {
     fontPx: loadFontPx(),
     locale: loadLocale(),
     theme: loadTheme(),
+    density: loadDensity(),
     sortCols: loadSortCols(),
     paletteOpen: false,
     diffOpen: false,
@@ -213,6 +224,19 @@ export const useUiStore = defineStore('ui', {
       const root = document.documentElement
       root.classList.toggle('light', this.theme === 'light')
       root.classList.toggle('cyber', this.theme === 'cyber')
+      // 密度三档:紧凑/标准/宽松,由 main.css 里的 .density-* 规则覆盖列表行距
+      root.classList.toggle('density-compact', this.density === 'compact')
+      root.classList.toggle('density-relaxed', this.density === 'relaxed')
+    },
+    setDensity(density) {
+      if (density !== 'compact' && density !== 'standard' && density !== 'relaxed') return
+      this.density = density
+      this.applyTheme()
+      try {
+        localStorage.setItem(DENSITY_KEY, density)
+      } catch {
+        /* 无持久化环境时仅当前会话生效 */
+      }
     },
     setSortCol(key, value) {
       if (!(key in this.sortCols) || key === 'active') return

@@ -7,10 +7,10 @@
       <!-- 残留扫描浮层(残留清理独立页折叠的家,docs/pages-spec.md §8) -->
       <button
         type="button"
-        class="ml-auto rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+        class="ml-auto flex items-center gap-1 rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
         title="孤儿目录 / 重复包名 / 共存版本扫描与清理"
         @click="residueOpen = true"
-      >残留扫描</button>
+      ><AppIcon name="scan" :size="12" />残留扫描</button>
     </div>
 
     <div class="flex min-h-0 flex-1">
@@ -25,10 +25,10 @@
                 v-for="chip in filterChips"
                 :key="chip.value"
                 type="button"
-                class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
+                class="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
                 :class="filter === chip.value ? chip.active : 'text-text-subtle hover:bg-bg-hover'"
                 @click="filter = chip.value"
-              >{{ chip.label }}</button>
+              ><AppIcon v-if="chip.icon" :name="chip.icon" :size="10" />{{ chip.label }}</button>
             </div>
             <input
               v-model="query"
@@ -59,8 +59,8 @@
                   <span>v{{ mod.version || '—' }}</span>
                   <span>· 依赖 {{ mod.dependencies?.length || 0 }}</span>
                   <span v-if="!isActive(mod.packageId)" class="rounded bg-bg-active px-1">未启用</span>
-                  <span v-if="mod.errorCount" class="rounded bg-accent-danger/15 px-1 text-accent-danger">错误 {{ mod.errorCount }}</span>
-                  <span v-if="mod.warningCount" class="rounded bg-accent-warn/15 px-1 text-accent-warn">警告 {{ mod.warningCount }}</span>
+                  <span v-if="mod.errorCount" class="flex items-center gap-0.5 rounded bg-accent-danger/15 px-1 text-accent-danger" title="该模组有错误（打开诊断页查看详情）"><AppIcon name="x-circle" :size="10" />{{ mod.errorCount }}</span>
+                  <span v-if="mod.warningCount" class="flex items-center gap-0.5 rounded bg-accent-warn/15 px-1 text-accent-warn" title="该模组有警告（打开诊断页查看详情）"><AppIcon name="alert" :size="10" />{{ mod.warningCount }}</span>
                 </div>
               </button>
             </div>
@@ -88,9 +88,9 @@
               </span>
               <button
                 type="button"
-                class="ml-auto rounded bg-accent-primary/90 px-2 py-0.5 font-bold text-on-accent-primary hover:bg-accent-primary"
+                class="ml-auto flex items-center gap-1 rounded bg-accent-primary/90 px-2 py-0.5 font-bold text-on-accent-primary hover:bg-accent-primary"
                 @click="downloadSteamcmd"
-              >{{ steamcmdInfo?.installed ? '重新下载' : '下载 SteamCMD' }}</button>
+              ><AppIcon name="download" :size="11" />{{ steamcmdInfo?.installed ? '重新下载' : '下载 SteamCMD' }}</button>
             </div>
             <div class="mt-1.5 flex gap-1.5">
               <input
@@ -100,14 +100,14 @@
               />
               <button
                 type="button"
-                class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center gap-1 rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                 @click="downloadSteamItems"
-              >下载</button>
+              ><AppIcon name="download" :size="11" />下载</button>
               <button
                 type="button"
-                class="rounded bg-accent-cool/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-cool"
+                class="flex items-center gap-1 rounded bg-accent-cool/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-cool"
                 @click="importSteamItems"
-              >导入游戏</button>
+              ><AppIcon name="upload" :size="11" />导入游戏</button>
             </div>
             <p class="mt-1 text-[0.6rem] leading-4 text-text-subtle">
               匿名登录下载工坊内容，多数可用，需登录的内容不行。导入会把内容搬进游戏 Workshop 目录并重新扫描。
@@ -122,10 +122,10 @@
               />
               <button
                 type="button"
-                class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                class="flex items-center gap-1 rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                 title="解压到本地 Mods 目录并重新扫描"
                 @click="onImportModZip"
-              >导入 zip</button>
+              ><AppIcon name="upload" :size="11" />导入 zip</button>
             </div>
           </div>
           <div class="flex-1 overflow-y-auto p-2">
@@ -176,16 +176,16 @@
             />
             <button
               type="button"
-              class="rounded-md bg-accent-primary/90 px-2 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
+              class="flex items-center gap-1 rounded-md bg-accent-primary/90 px-2 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
               title="把当前启用列表打包成本地合集"
               @click="saveCollection"
-            >打包当前启用列表</button>
+            ><AppIcon name="box" :size="12" />打包当前启用列表</button>
             <button
               type="button"
-              class="rounded-md bg-bg-inset px-2 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+              class="flex items-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
               title="打开 data/exports 目录"
               @click="modStore.openExportsDir()"
-            >导出目录</button>
+            ><AppIcon name="folder-open" :size="12" />导出目录</button>
           </div>
           <div class="flex-1 overflow-y-auto p-2">
             <p class="mb-2 rounded-md border border-dashed border-border-base px-2 py-1.5 text-[0.65rem] leading-4 text-text-subtle">
@@ -210,9 +210,10 @@
               <div class="mt-1.5 flex gap-1">
                 <button
                   type="button"
-                  class="rounded px-2 py-0.5 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-accent-danger"
+                  class="flex items-center rounded px-1.5 py-0.5 text-[0.6rem] font-bold text-text-subtle hover:bg-bg-hover hover:text-accent-danger"
+                  title="删除合集"
                   @click.stop="modStore.deleteCollection(collection.id)"
-                >删除</button>
+                ><AppIcon name="trash" :size="11" /></button>
               </div>
             </div>
 
@@ -232,9 +233,9 @@
               ></textarea>
               <button
                 type="button"
-                class="mt-1 rounded-md bg-bg-inset px-2 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                class="mt-1 flex items-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                 @click="importFromText"
-              >导入</button>
+              ><AppIcon name="download" :size="12" />导入</button>
             </div>
           </div>
         </template>
@@ -258,14 +259,14 @@
               <div class="mb-2 flex gap-1">
                 <button
                   type="button"
-                  class="rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+                  class="flex items-center gap-1 rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
                   @click="confirmApplyCollection(selectedCollection)"
-                >应用合集</button>
+                ><AppIcon name="check" :size="11" />应用合集</button>
                 <button
                   type="button"
-                  class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                  class="flex items-center gap-1 rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                   @click="modStore.exportCollection(selectedCollection.id)"
-                >导出 JSON</button>
+                ><AppIcon name="download" :size="11" />导出 JSON</button>
               </div>
               <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">模组清单（{{ selectedCollection.mods?.length || 0 }}）</p>
               <div
@@ -315,15 +316,16 @@
                   <button
                     v-if="altInstalled(alt)"
                     type="button"
-                    class="shrink-0 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] hover:bg-bg-hover"
+                    class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] hover:bg-bg-hover"
+                    title="在排序页定位该模组"
                     @click="ui.locateMod(alt.name)"
-                  >定位</button>
+                  ><AppIcon name="pin" :size="10" />定位</button>
                   <button
                     v-else-if="alt.workshop_id || alt.url"
                     type="button"
-                    class="shrink-0 rounded bg-bg-inset px-1.5 py-0.5 text-[0.6rem] text-accent-cool hover:bg-bg-hover"
+                    class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-1.5 py-0.5 text-[0.6rem] text-accent-cool hover:bg-bg-hover"
                     @click="openAlt(alt)"
-                  >去工坊安装</button>
+                  ><AppIcon name="external-link" :size="10" />去工坊安装</button>
                 </div>
               </div>
 
@@ -359,29 +361,29 @@
                 </div>
                 <button
                   type="button"
-                  class="mt-1 w-full rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+                  class="mt-1 flex w-full items-center justify-center gap-1 rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
                   @click="saveUserData"
-                >保存用户数据</button>
+                ><AppIcon name="save" :size="11" />保存用户数据</button>
               </div>
 
               <div class="mt-3 flex flex-wrap gap-1">
                 <button
                   type="button"
-                  class="rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+                  class="flex items-center gap-1 rounded bg-accent-primary/90 px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
                   @click="ui.locateMod(selectedMod.packageId)"
-                >在排序页定位</button>
+                ><AppIcon name="pin" :size="11" />在排序页定位</button>
                 <button
                   v-if="workshopUrl(selectedMod)"
                   type="button"
-                  class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-accent-cool hover:bg-bg-hover"
+                  class="flex items-center gap-1 rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-accent-cool hover:bg-bg-hover"
                   @click="modStore.openExternal(workshopUrl(selectedMod))"
-                >打开工坊页面</button>
+                ><AppIcon name="external-link" :size="11" />打开工坊页面</button>
                 <button
                   type="button"
-                  class="rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                  class="flex items-center gap-1 rounded bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
                   title="打包模组目录为 zip 写入 data/exports/(备件用途)"
                   @click="onExportModZip(selectedMod.packageId)"
-                >导出 zip</button>
+                ><AppIcon name="download" :size="11" />导出 zip</button>
               </div>
             </div>
           </template>
@@ -401,6 +403,7 @@ import { useUiStore } from '../stores/ui'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import ResidueOverlay from '../components/ResidueOverlay.vue'
+import AppIcon from '../components/AppIcon.vue'
 import { useConfirmStore } from '../stores/confirm'
 
 const modStore = useModStore()
@@ -446,8 +449,8 @@ const filterChips = [
   { value: 'core', label: '核心', active: 'bg-bg-active text-text-main' },
   { value: 'workshop', label: '工坊', active: 'bg-accent-cool/15 text-accent-cool' },
   { value: 'local', label: '本地', active: 'bg-accent-primary/15 text-accent-primary' },
-  { value: 'error', label: '有错误', active: 'bg-accent-danger/15 text-accent-danger' },
-  { value: 'warning', label: '有警告', active: 'bg-accent-warn/15 text-accent-warn' },
+  { value: 'error', label: '有错误', icon: 'x-circle', active: 'bg-accent-danger/15 text-accent-danger' },
+  { value: 'warning', label: '有警告', icon: 'alert', active: 'bg-accent-warn/15 text-accent-warn' },
   { value: 'duplicate', label: '重复', active: 'bg-accent-warn/15 text-accent-warn' },
   { value: 'inactive', label: '未启用', active: 'bg-bg-active text-text-main' },
 ]

@@ -12,7 +12,7 @@
         <div class="mb-2 flex items-center gap-2">
           <span class="text-xs font-bold">本地版本一致性</span>
           <span class="text-[0.65rem] text-text-subtle">About.xml 版本 vs 模组目录名</span>
-          <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="check">立即检查</button>
+          <button class="ml-auto flex items-center gap-1 rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="check"><AppIcon name="zap" :size="12" />立即检查</button>
         </div>
         <div v-if="report" class="mb-2 text-[0.65rem] text-text-subtle">共 {{ report.items.length }} 项，不一致 {{ report.mismatch_count }} 项</div>
         <div class="divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
@@ -38,8 +38,8 @@
         <div class="mb-2 flex items-center gap-2">
           <span class="text-xs font-bold">Steam 创意工坊更新</span>
           <span class="text-[0.65rem] text-text-subtle">匿名 Web API · 无需 API key · 依据 appworkshop_294100.acf 对比</span>
-          <button class="ml-auto rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" :disabled="checking" @click="checkWorkshop">
-            {{ checking ? '检测中…' : '检查工坊更新' }}
+          <button class="ml-auto flex items-center gap-1 rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" :disabled="checking" @click="checkWorkshop">
+            <AppIcon name="zap" :size="12" />{{ checking ? '检测中…' : '检查工坊更新' }}
           </button>
         </div>
         <div v-if="workshopError" class="mb-2 rounded border border-amber-500/40 bg-accent-warn/10 p-2 text-[0.7rem] text-accent-warn">{{ workshopError }}</div>
@@ -49,7 +49,7 @@
             <span class="min-w-0 flex-1 truncate">{{ item.title }}</span>
             <span class="text-text-subtle">本地 {{ formatStamp(item.local_timeupdated) }}</span>
             <span class="text-accent-warn">→ {{ formatStamp(item.remote_time_updated) }}</span>
-            <button class="rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" @click="modStore.openExternal(item.url)">工坊页</button>
+            <button class="flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" title="在 Steam 打开工坊页面" @click="modStore.openExternal(item.url)"><AppIcon name="external-link" :size="11" />工坊页</button>
           </div>
         </div>
         <p v-if="workshopResult && !workshopResult.updates.length" class="mt-3 text-center text-[0.7rem] text-text-subtle">全部已订阅项均为最新。</p>
@@ -64,8 +64,8 @@
             <p class="truncate text-xs font-bold text-text-main">社区规则库</p>
             <p class="truncate text-[0.6rem] text-text-subtle">{{ rulesDbText }}</p>
           </div>
-          <button type="button" class="shrink-0 rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] font-bold hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('rules')">去规则页</button>
-          <button type="button" class="shrink-0 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('supplement')">去补全页配置</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] font-bold hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('rules')"><AppIcon name="chevron-right" :size="11" />去规则页</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('supplement')"><AppIcon name="chevron-right" :size="11" />去补全页配置</button>
         </div>
         <div v-for="row in dbRows" :key="row.name" class="flex items-center gap-2 px-3 py-2.5">
           <div class="min-w-0 flex-1">
@@ -83,8 +83,8 @@
             class="shrink-0 rounded bg-bg-active px-2.5 py-1 text-[0.65rem] font-bold hover:opacity-80"
             :disabled="utiLoading"
             @click="loadUti"
-          >{{ utiLoading ? '加载中…' : '重试' }}</button>
-          <button type="button" class="shrink-0 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('supplement')">去补全页配置</button>
+          ><span class="flex items-center gap-1"><AppIcon name="refresh" :size="11" />{{ utiLoading ? '加载中…' : '重试' }}</span></button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('supplement')"><AppIcon name="chevron-right" :size="11" />去补全页配置</button>
         </div>
       </div>
     </div>
@@ -97,6 +97,7 @@ import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { call } from '../lib/bridge'
 import TabButton from '../components/TabButton.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const modStore = useModStore()
 const ui = useUiStore()
