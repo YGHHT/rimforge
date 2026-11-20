@@ -24,3 +24,7 @@ data/
 
 # Nuitka build output
 dist-nuitka/
+
+# 测试套件仅保留在本地,不上传版本库
+tests/
+coverage/
