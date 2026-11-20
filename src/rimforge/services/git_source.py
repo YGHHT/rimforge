@@ -19,7 +19,6 @@ import shutil
 import threading
 import time
 import urllib.parse
-import urllib.request
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -27,6 +26,7 @@ from typing import Any
 
 from .. import __version__
 from ..core.errors import ErrorCode, RimForgeError
+from .http_client import fetch
 
 USER_AGENT = f"RimForge/{__version__} (mod manager)"
 
@@ -94,10 +94,9 @@ class GitSourceService:
             url = f"https://{host}/api/v4/projects/{project}/releases"
         else:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"unknown source kind: {kind}")
-        request = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            raw = fetch(url, headers=headers, timeout=timeout, retries=2, backoff=0.8)
+            payload = json.loads(raw.decode("utf-8"))
         except (OSError, ValueError) as exc:
             raise RimForgeError(ErrorCode.IO_ERROR, f"release lookup failed: {exc}") from exc
 
@@ -143,10 +142,8 @@ class GitSourceService:
         else:
             tag, asset_name, asset_url = self.resolve_latest(kind, repo, timeout=timeout)
 
-        request = urllib.request.Request(asset_url, headers={"User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = response.read()
+            data = fetch(asset_url, headers={"User-Agent": USER_AGENT}, timeout=timeout, retries=2)
         except (OSError, ValueError) as exc:
             raise RimForgeError(ErrorCode.IO_ERROR, f"archive download failed: {exc}") from exc
 

@@ -34,6 +34,7 @@ class Mod(BaseModel):
     load_after: list[str] = Field(default_factory=list)
     load_before: list[str] = Field(default_factory=list)
     incompatible_with: list[str] = Field(default_factory=list)
+    supported_versions: list[str] = Field(default_factory=list)
     enabled: bool = False
 
 

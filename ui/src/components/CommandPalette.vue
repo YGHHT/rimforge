@@ -103,7 +103,7 @@ const commands = computed(() => {
       label: '打开规则编辑器',
       hint: '',
       run: () => {
-        ui.rulesOpen = true
+        ui.navigate('sorting', { sidebarTab: 'rules' })
       },
     },
     {

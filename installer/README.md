@@ -1,36 +1,58 @@
-# RimForge 安装包构建
+# RimForge 打包
 
-目标产物：`dist\RimForge-0.1.0-Setup.exe`（单文件安装器，含开始菜单/桌面快捷方式与卸载项）。
+目标产物：`dist\RimForge-<version>-Setup.exe`（单文件安装器，含开始菜单/桌面快捷方式与卸载项）。
 
-## 1. 安装 Inno Setup 6
+## 1. 一键打包（推荐）
 
-本机尚未安装，二选一：
+在仓库根目录执行（CLI 转调 `package.ps1`，开关一一对应）：
+
+```bash
+uv run rimforge package
+```
+
+或直接调 PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File package.ps1
+```
+
+脚本依次执行：
+
+1. `uv sync --all-extras`，确保 mcp / pywebview / pythonnet 等打包依赖在场；
+2. `ui/` → `bun run build`（没有 bun 时回退 `npm run build`），产物写入 `ui/dist`；
+3. PyInstaller 打包 `dist/RimForge.exe`（onefile、无控制台、带 `assets/rimforge.ico`，含 `dnfile`）；
+4. 找到 Inno Setup 时编译 `installer/RimForge.iss` → `dist/RimForge-<version>-Setup.exe`。
+
+常用开关：
+
+```powershell
+# 只打 exe，不重建前端
+powershell -ExecutionPolicy Bypass -File package.ps1 -SkipUi
+
+# 只重建前端
+powershell -ExecutionPolicy Bypass -File package.ps1 -SkipExe -SkipInstaller
+
+# 已经 uv sync 过，跳过依赖同步
+powershell -ExecutionPolicy Bypass -File package.ps1 -NoSync
+
+# 清理 build/RimForge 和旧 RimForge.exe 后重打
+powershell -ExecutionPolicy Bypass -File package.ps1 -Clean
+```
+
+没有 Inno Setup 时脚本会把 exe 打好并以退出码 2 提示安装方式；只想出 exe 可加 `-SkipInstaller`。
+
+CLI 等价开关：`--skip-ui`、`--skip-exe --skip-installer`、`--no-sync`、`--clean`。
+
+## 2. 安装 Inno Setup（可选）
 
 ```powershell
 winget install --id JRSoftware.InnoSetup -e --accept-source-agreements --accept-package-agreements
 ```
 
 或从 <https://jrsoftware.org/isdl.php> 下载安装。默认路径为
-`C:\Program Files (x86)\Inno Setup 6\ISCC.exe`。
+`C:\Program Files (x86)\Inno Setup 6\ISCC.exe`。脚本也会扫描 Inno Setup 7 的常见路径。
 
-## 2. 一键构建
-
-```powershell
-powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1
-```
-
-脚本依次执行：
-
-1. `ui/` → `bun run build`，产物写入 `ui/dist`；
-2. PyInstaller 打包 `dist/RimForge.exe`（onefile、无控制台、带 `assets/rimforge.ico`）；
-3. Inno Setup 编译 `installer/RimForge.iss` → `dist/RimForge-0.1.0-Setup.exe`。
-
-已有前端或 exe 时可跳过对应步骤：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1 -SkipUi
-powershell -ExecutionPolicy Bypass -File installer\build_installer.ps1 -SkipUi -SkipExe
-```
+旧入口 `installer\build_installer.ps1` 仍可用，但它不会自动 `uv sync --all-extras`，建议改用根目录 `package.ps1`。
 
 ## 3. 安装行为
 

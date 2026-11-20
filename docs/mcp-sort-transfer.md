@@ -189,7 +189,7 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
 | --- | --- | --- | --- |
 | BetterModSort | 报错归因五类 enricher + DLL 反查 + 错误历史 | ✅ 诊断页 + error_history | 已覆盖;归因数据即 R11 嫌疑来源 |
 | BetterModSort | 排序结果导出 RimSort 格式 | ❌ | **不做**(只进不出;对外仅保留「复制排序」纯文本) |
-| RimCrow | 多格式清单**导入**、备份 diff、RC- 分享码导入 | ✅ | 已覆盖(导入八格式,排序页「导入清单」浮层);**导出不做**(自洽定位) |
+| RimCrow | 多格式清单**导入**、备份 diff、RC- 分享码导入 | ✅ | 已覆盖(导入十格式,排序页「导入清单」浮层);**导出不做**(自洽定位) |
 | RimCrow | 推荐清单导出(txt/md/docx/pdf/image) | ❌ | **不做**(自洽定位:只进不出) |
 | RimCrow | 多人兼容检测 | ❌ | 待办(低优先级) |
 | RimSort | 三栏拖拽手动排序 | ✅ | 已覆盖 |
@@ -257,7 +257,7 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
   (复制清单/恢复,恢复前自动备份)——对齐 RimSort Modlist History 弹层语义;
   data 目录备份/恢复归设置→高级,逐组件见 pages-spec §12。
 - **传输页取消**([RS] File 菜单语义 + **自洽定位:只进不出**):导入=排序页
-  「导入清单」浮层(八格式全认=其他软件的排序搬进来);导出仅「复制排序」(纯文本);
+  「导入清单」浮层(十格式全认=其他软件的排序搬进来);导出仅「复制排序」(纯文本);
   rentry 清单分享、推荐清单导出等对外输出套件**不做**;模组 zip 归模组页
   (导出=详情按钮,导入=工坊 tab)。
 - **残留清理页取消**([RC] 弹窗语义):模组页「残留扫描」浮层(三段结果+删除+
@@ -356,7 +356,7 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
 | `core/plan.py` + `services/snapshots` | Plan 生命周期字段(status/source/note/reasons/base_fingerprint/unknown_from_input/applied_*);应用历史;快照环形保留 20 份+30 天(§7.1) |
 | `services/rules_db.py` + `services/external_dbs.py` | 来源四模式(none/github/URL/本地文件);规则页用户规则编辑与社区条目覆盖;来源优先级设置(R13) |
 | `api/bridge.py` | `list_plans` / `confirm_plan`(应用前重算 diff,手动改动→stale 二次确认)/ `reject_plan`(与 MCP 共享同一进程内 `PlanStore`);`confirm_plan` 走快照+落盘路径;承接 apply_fix/rollback 的 UI 动作 |
-| 排序页 | ①「AI 排序待确认」**横幅**(有草稿才出现:查看/应用/忽略;查看开浮层见明细)——不常驻,首屏不变;行内 badge;策略下拉扩展;破环解释走 toast/问题条目。②「导入清单」浮层(八格式全认,只进不出,见 pages-spec §11);rentry 日志上传留诊断页 |
+| 排序页 | ①「AI 排序待确认」**横幅**(有草稿才出现:查看/应用/忽略;查看开浮层见明细)——不常驻,首屏不变;行内 badge;策略下拉扩展;破环解释走 toast/问题条目。②「导入清单」浮层(十格式全认,只进不出,见 pages-spec §11);rentry 日志上传留诊断页 |
 | 规则页 | 软约束理由列;规则编辑器(用户规则带注释可视编辑,覆盖社区条目) |
 | 工作台 / 引导页 | AI 卡(MCP 状态+待确认计划数+审计摘要);「从其他工具迁移」对照卡(R15) |
 | 文档 | 本文件 + MCP 工具描述写明流程 |
@@ -417,7 +417,9 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
   - **读**:get_active_mod_list / get_load_order / search_mods / get_mod_info /
     get_mod_rules / get_conflicts / diagnose_load_order / list_log_files /
     read_log_blocks / get_error_summary / get_rules_db_status / get_mod_user_data /
-    get_group_mods / **get_sort_brief(新)** / list_snapshots
+    get_group_mods / **get_sort_brief(新)** / get_texture_status /
+    get_alias_brief / get_language_packs / **get_harmony_report(新)** /
+    **get_mod_categories(新)** / **get_texture_conflicts(新)** / list_snapshots
   - **写(唯一)**:`submit_load_order` —— 产草稿,不落盘。
 - 移出 MCP 面(批次 H 落地,移交 bridge/UI):preview_fix / apply_fix / rollback /
   add_user_rules / remove_user_rules;`sort_load_order` 去掉 `apply=true` 直写路径。
@@ -570,7 +572,7 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
 - **对外输出套件不做**(自洽定位,只进不出):rentry 清单分享、推荐清单导出(docx/pdf/image)。
   多人兼容检测:待办,单列任务
 - 内置排序器推倒重写:只做 R10 的语义增强,不换架构
-- 清单导入(八格式,见 pages-spec §11)与模组 zip 导入导出功能改动(已完成,保持现状)
+- 清单导入(十格式,见 pages-spec §11)与模组 zip 导入导出功能改动(已完成,保持现状)
 
 ## 9. 附录:三项目 UI 结构实录(逐界面 · 逐组件)
 

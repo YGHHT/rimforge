@@ -21,14 +21,14 @@
           <span v-if="option.description" class="ml-1 text-text-subtle">{{ option.description }}</span>
         </button>
       </div>
-      <p class="text-[0.65rem] text-text-subtle">冲突规则来自社区规则库或用户规则；选择后可在规则页复查。</p>
+      <p class="text-[0.65rem] text-text-subtle">冲突规则来自社区规则库或用户规则；选择后可在排序页右栏「规则」页签复查。</p>
     </div>
   </div>
 </template>
 
 <script setup>
 // 全局规则冲突解决浮层（RimCrow SortRuleConflictResolver 语义）：
-// 当排序或规则页检测到需要用户决策的冲突时自动挂载。
+// 当排序页检测到需要用户决策的冲突时自动挂载。
 import { computed } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'

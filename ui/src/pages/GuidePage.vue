@@ -40,21 +40,21 @@
           <p class="mb-1 text-xs font-bold">RimSort 用户</p>
           <p>清单导入/导出 → 排序页「导入清单」「复制排序」</p>
           <p>Modlist History → 排序页「备份」页签</p>
-          <p>RuleEditor → 规则页;Databases → 补全页</p>
+          <p>RuleEditor → 排序页右栏「规则」页签;Databases → 设置「数据库」页签</p>
           <p>duplicate/missing 面板 → 诊断页</p>
         </div>
         <div class="rounded border border-border-base/60 bg-bg-muted p-2.5 text-[0.65rem] leading-4">
           <p class="mb-1 text-xs font-bold">RimCrow 用户</p>
           <p>工作台/库矩阵 → 工作台 + 模组页</p>
           <p>RC- 分享码 → 排序页「导入清单」直接粘贴</p>
-          <p>规则来源优先级 → 规则页合并链(可调)</p>
+          <p>规则来源优先级 → 排序页右栏「规则」页签(可调)</p>
           <p>残留清理/贴图优化 → 模组页浮层 / 贴图页</p>
         </div>
         <div class="rounded border border-border-base/60 bg-bg-muted p-2.5 text-[0.65rem] leading-4">
           <p class="mb-1 text-xs font-bold">BetterModSort 用户</p>
           <p>AI 排序 → 同样流程:AI 交卷 → 你确认 → 可回滚</p>
           <p>报错归因五类 → 诊断页(含错误历史)</p>
-          <p>软约束 IncompatibleReason → 草稿「采纳为规则」,理由进规则页</p>
+          <p>软约束 IncompatibleReason → 草稿「采纳为规则」,理由进规则页签</p>
         </div>
       </div>
     </div>
@@ -93,7 +93,7 @@
     }
   }
 }</pre>
-      <p class="mt-1.5 text-[0.65rem] text-text-subtle">在设置的 MCP 标签页签发配对 key 后填入;Claude Code 可直接 <code>claude mcp add rimforge -- rimforge serve-mcp</code>。</p>
+      <p class="mt-1.5 text-[0.65rem] text-text-subtle">在设置的 MCP 标签页签发配对 key 后填入；Claude Code 用 <code>claude mcp add --transport http rimforge http://127.0.0.1:18971/mcp --header "Authorization: Bearer rfk_…"</code>。完整步骤见 <code>docs/mcp-client-setup.md</code>。</p>
     </div>
   </div>
 </template>

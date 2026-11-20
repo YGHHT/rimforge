@@ -1,46 +1,224 @@
 <template>
   <div class="flex h-full w-full flex-col gap-1">
+    <div
+      v-if="modStore.externalChanges.length"
+      class="flex flex-wrap items-center gap-2 rounded-md border border-accent-warn/40 bg-accent-warn/10 px-2 py-1 text-[0.65rem] text-accent-warn"
+    >
+      <AppIcon name="alert" :size="11" />
+      <span>检测到外部变化：{{ externalLabel }}</span>
+      <button type="button" class="rounded bg-accent-warn/20 px-2 py-0.5 font-bold hover:bg-accent-warn/30" @click="reloadExternal">重新载入</button>
+      <button type="button" class="ml-auto rounded px-2 py-0.5 text-text-subtle hover:bg-bg-hover" @click="modStore.clearExternalChanges()">忽略</button>
+    </div>
     <PlanBanner />
     <AliasDraftBanner />
-    <div class="flex min-h-0 flex-1 gap-1">
-      <!-- 左：选中模组详情（缩略图 + 元数据） -->
-      <section v-if="ui.sortCols.details" class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
-        <div class="border-b border-border-base px-3 py-2 text-xs font-bold text-text-dim">模组详情</div>
-        <div class="flex-1 overflow-y-auto p-2 text-xs text-text-dim">
+    <div
+      v-if="selectedCount > 1"
+      class="flex flex-wrap items-center gap-1.5 rounded-md border border-accent-primary/40 bg-accent-primary/5 px-2 py-1 text-[0.65rem] text-text-dim"
+    >
+      <span class="font-bold text-text-main">已选 {{ selectedCount }} 项</span>
+      <span class="text-text-subtle">Shift 连选 · Ctrl 点选 · Ctrl+A 全选 · Ctrl+I 反选 · Esc 取消</span>
+      <button
+        v-if="selectedActiveIds.length"
+        type="button"
+        class="rounded bg-accent-warn/15 px-2 py-0.5 font-bold text-accent-warn hover:bg-accent-warn/25"
+        @click="disableSelected"
+      >停用所选（{{ selectedActiveIds.length }}）</button>
+      <button
+        v-if="selectedInactiveIds.length"
+        type="button"
+        class="rounded bg-accent-success/15 px-2 py-0.5 font-bold text-accent-success hover:bg-accent-success/25"
+        @click="enableSelected"
+      >启用所选（{{ selectedInactiveIds.length }}）</button>
+      <button
+        v-if="selectedActiveIds.length >= 2"
+        type="button"
+        class="rounded bg-accent-cool/15 px-2 py-0.5 font-bold text-accent-cool hover:bg-accent-cool/25"
+        title="把选中的启用模组绑成联锁，自动排序/拖动时整组移动"
+        @click="createInterlockFromSelection"
+      >创建联锁</button>
+      <button
+        type="button"
+        class="rounded bg-bg-muted px-2 py-0.5 font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+        @click="copySelectedIds"
+      >复制 packageId</button>
+      <button
+        type="button"
+        class="ml-auto rounded px-2 py-0.5 font-bold text-text-subtle hover:bg-bg-hover hover:text-text-main"
+        @click="clearSelection"
+      >取消选择</button>
+    </div>
+    <div ref="panesRow" class="h-scroll flex min-h-0 flex-1 gap-1 overflow-x-auto overflow-y-hidden">
+      <!-- 左：选中模组详情（缩略图 + 元数据 + 描述/依赖/问题） -->
+      <section v-if="ui.sortCols.details" class="flex min-h-0 w-72 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
+        <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
+          <span class="text-xs font-bold text-text-dim">模组详情</span>
+          <span v-if="selectedMod" class="ml-auto rounded bg-bg-muted px-1.5 py-0.5 text-[0.55rem] text-text-subtle">{{ selectedMod.source }}</span>
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto p-2 text-xs text-text-dim">
+          <p
+            v-if="selectedCount > 1"
+            class="mb-1.5 rounded bg-accent-primary/10 px-1.5 py-1 text-[0.6rem] font-bold text-accent-primary"
+          >已选 {{ selectedCount }} 项 · 详情显示最后点击项</p>
           <template v-if="selectedMod">
-            <img
-              v-if="selectedPreview"
-              :src="selectedPreview"
-              class="mb-2 w-full rounded-md border border-border-base object-cover"
-              loading="lazy"
-            />
-            <div v-else class="mb-2 flex h-28 items-center justify-center rounded-md border border-dashed border-border-base text-[0.65rem] text-text-subtle">无预览图</div>
-            <p class="text-sm font-bold text-text-main">{{ selectedMod.name }}</p>
-            <dl class="mt-1.5 space-y-1 text-[0.65rem]">
-              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">包 ID</dt><dd class="min-w-0 break-all font-mono">{{ selectedMod.packageId }}</dd></div>
+            <div class="mb-2 overflow-hidden rounded-md border border-border-base bg-bg-deep">
+              <button
+                type="button"
+                class="group relative block w-full"
+                :class="selectedPreview ? 'cursor-zoom-in' : 'cursor-default'"
+                :title="selectedPreview ? '点击查看原图' : ''"
+                @click="openPreviewZoom"
+              >
+                <img
+                  v-if="selectedPreview"
+                  :src="selectedPreview"
+                  alt="模组预览图"
+                  class="block aspect-video w-full bg-bg-deep object-contain transition-opacity"
+                  :class="previewLoading ? 'opacity-60' : 'opacity-100'"
+                  @load="previewLoading = false"
+                  @error="onPreviewError"
+                />
+                <div v-else class="flex aspect-video items-center justify-center px-4 text-center text-[0.65rem] leading-4 text-text-subtle">
+                  {{ previewLoading ? '加载预览…' : (previewNote || '无预览图') }}
+                </div>
+                <div v-if="selectedPreview && previewLoading" class="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <span class="size-4 animate-spin rounded-full border-2 border-text-subtle/30 border-t-accent-primary"></span>
+                </div>
+                <span
+                  v-if="selectedPreview && !previewLoading"
+                  class="pointer-events-none absolute bottom-1 right-1 rounded bg-black/55 px-1 py-0.5 text-[0.55rem] text-white opacity-0 transition-opacity group-hover:opacity-100"
+                >点击放大</span>
+              </button>
+            </div>
+            <div class="flex items-start gap-1.5">
+              <p class="min-w-0 flex-1 text-sm font-bold leading-5 text-text-main">{{ selectedMod.name }}</p>
+              <span
+                v-if="positionOf(selectedMod.packageId)"
+                class="shrink-0 rounded bg-bg-muted px-1 py-0.5 font-mono text-[0.55rem] text-text-subtle tabular-nums"
+              >#{{ positionOf(selectedMod.packageId) }}</span>
+            </div>
+            <p class="mt-0.5 break-all font-mono text-[0.6rem] text-text-subtle select-text" title="点击可选中复制">{{ selectedMod.packageId }}</p>
+            <div class="mt-1.5 flex flex-wrap gap-1">
+              <span class="rounded bg-bg-active px-1.5 py-0.5 text-[0.55rem] font-bold text-text-dim">{{ selectedMod.source }}</span>
+              <span v-if="selectedCategory" class="rounded bg-accent-cool/15 px-1.5 py-0.5 text-[0.55rem] font-bold text-accent-cool">{{ selectedCategory.label }}</span>
+              <span v-if="interlockOf(selectedMod.packageId)" class="rounded bg-accent-cool/15 px-1.5 py-0.5 text-[0.55rem] font-bold text-accent-cool" :title="interlockTitle(selectedMod.packageId)">联锁</span>
+              <span v-if="lpBadgeOf(selectedMod.packageId)" class="rounded bg-accent-primary/15 px-1.5 py-0.5 text-[0.55rem] font-bold text-accent-primary" :title="lpBadgeTitle(selectedMod.packageId)">语言包</span>
+              <span v-if="mpBadgeOf(selectedMod.packageId)" class="rounded px-1.5 py-0.5 text-[0.55rem] font-bold" :class="mpBadgeOf(selectedMod.packageId).badge_class" :title="mpBadgeTitle(selectedMod.packageId)">MP</span>
+            </div>
+
+            <dl class="mt-2 space-y-1 text-[0.65rem]">
               <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">作者</dt><dd class="min-w-0 break-all">{{ selectedMod.author || '—' }}</dd></div>
               <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">版本</dt><dd>{{ selectedMod.version || '—' }}</dd></div>
-              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">来源</dt><dd>
-                <span class="rounded bg-bg-active px-1 text-[0.6rem]">{{ selectedMod.source }}</span>
-                <span v-if="positionOf(selectedMod.packageId)" class="ml-1 text-text-subtle">#{{ positionOf(selectedMod.packageId) }}</span>
-              </dd></div>
-              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">标签</dt><dd>
-                <span v-if="selectedUserData.tags?.length" class="flex flex-wrap gap-0.5">
-                  <span v-for="tag in selectedUserData.tags" :key="tag" class="rounded bg-bg-active px-1">{{ tag }}</span>
-                </span>
-                <button v-else class="text-accent-cool underline" @click="ui.navigate('inventory')">去添加</button>
-              </dd></div>
+              <div v-if="selectedMod.workshopId" class="flex"><dt class="w-12 shrink-0 text-text-subtle">工坊</dt><dd class="font-mono">{{ selectedMod.workshopId }}</dd></div>
+              <div v-if="selectedMod.size" class="flex"><dt class="w-12 shrink-0 text-text-subtle">大小</dt><dd>{{ formatSize(selectedMod.size) }}</dd></div>
+              <div v-if="selectedMod.updatedAt" class="flex"><dt class="w-12 shrink-0 text-text-subtle">更新</dt><dd>{{ formatDate(selectedMod.updatedAt) }}</dd></div>
+              <div class="flex"><dt class="w-12 shrink-0 text-text-subtle">路径</dt><dd class="min-w-0 break-all font-mono text-[0.55rem]" :title="selectedMod.path">{{ selectedMod.path || '—' }}</dd></div>
             </dl>
-            <div v-if="userDataNote" class="mt-1.5 rounded bg-bg-muted p-1.5 text-[0.65rem] text-text-subtle">{{ userDataNote }}</div>
+
+            <section class="mt-2 rounded-md border border-border-base bg-bg-muted/60 p-1.5">
+              <div class="flex items-center gap-1">
+                <span class="text-[0.6rem] font-bold text-text-subtle">描述</span>
+                <button
+                  v-if="selectedDescription.length > 220"
+                  type="button"
+                  class="ml-auto text-[0.55rem] text-accent-cool underline"
+                  @click="descriptionOpen = !descriptionOpen"
+                >{{ descriptionOpen ? '收起' : '展开' }}</button>
+              </div>
+              <p
+                class="mt-1 whitespace-pre-wrap break-words text-[0.62rem] leading-4 text-text-dim select-text"
+                :style="descriptionOpen ? '' : 'max-height: 6.5rem; overflow: hidden'"
+              >{{ selectedDescription || '无描述' }}</p>
+            </section>
+
+            <section v-if="selectedDependencies.length" class="mt-2">
+              <p class="mb-1 text-[0.6rem] font-bold text-text-subtle">依赖（{{ selectedDependencies.length }}）</p>
+              <div class="space-y-0.5">
+                <button
+                  v-for="dep in dependencyPreview"
+                  :key="dep.pid"
+                  type="button"
+                  class="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-[0.62rem] hover:bg-bg-hover"
+                  :title="dep.pid"
+                  @click="selectDependency(dep.pid)"
+                >
+                  <span class="min-w-0 flex-1 truncate" :class="dep.status === 'missing' ? 'text-accent-danger' : 'text-text-dim'">{{ dep.name }}</span>
+                  <span v-if="dep.status === 'inactive'" class="shrink-0 text-[0.55rem] text-accent-warn">未启用</span>
+                  <span v-else-if="dep.status === 'missing'" class="shrink-0 text-[0.55rem] text-accent-danger">缺失</span>
+                </button>
+              </div>
+              <p v-if="selectedDependencies.length > 10" class="mt-0.5 text-[0.55rem] text-text-subtle">还有 {{ selectedDependencies.length - 10 }} 个依赖</p>
+            </section>
+
+            <section v-if="loadAfterPreview.length || loadBeforePreview.length || incompatiblePreview.length" class="mt-2">
+              <div v-if="loadAfterPreview.length" class="mb-1">
+                <p class="text-[0.55rem] font-bold text-text-subtle">必须在之后</p>
+                <div class="mt-0.5 flex flex-wrap gap-0.5">
+                  <span v-for="pid in loadAfterPreview" :key="pid" class="rounded bg-bg-active px-1 py-0.5 text-[0.55rem]" :title="pid">{{ dependencyLabel(pid) }}</span>
+                </div>
+              </div>
+              <div v-if="loadBeforePreview.length" class="mb-1">
+                <p class="text-[0.55rem] font-bold text-text-subtle">必须在之前</p>
+                <div class="mt-0.5 flex flex-wrap gap-0.5">
+                  <span v-for="pid in loadBeforePreview" :key="pid" class="rounded bg-bg-active px-1 py-0.5 text-[0.55rem]" :title="pid">{{ dependencyLabel(pid) }}</span>
+                </div>
+              </div>
+              <div v-if="incompatiblePreview.length">
+                <p class="text-[0.55rem] font-bold text-accent-danger">不兼容</p>
+                <div class="mt-0.5 flex flex-wrap gap-0.5">
+                  <span v-for="pid in incompatiblePreview" :key="pid" class="rounded bg-accent-danger/15 px-1 py-0.5 text-[0.55rem] text-accent-danger" :title="pid">{{ dependencyLabel(pid) }}</span>
+                </div>
+              </div>
+            </section>
+
+            <section v-if="selectedIssues.length" class="mt-2">
+              <p class="mb-1 text-[0.6rem] font-bold text-text-subtle">问题（{{ selectedIssues.length }}）</p>
+              <div v-for="issue in selectedIssues.slice(0, 3)" :key="issue.id" class="mb-1 rounded border border-border-base bg-bg-muted p-1.5 text-[0.6rem] leading-4">
+                <span class="mr-1 rounded px-1 text-[0.55rem]" :class="issue.severity === 'error' ? 'bg-accent-danger/15 text-accent-danger' : 'bg-accent-warn/15 text-accent-warn'">{{ issue.severity }}</span>
+                {{ issue.message }}
+              </div>
+            </section>
+
+            <section v-if="detailAlternatives.length" class="mt-2 rounded-md border border-accent-cool/40 bg-accent-cool/5 p-1.5">
+              <p class="mb-1 text-[0.6rem] font-bold text-accent-cool">替代建议</p>
+              <div v-for="(alt, index) in detailAlternatives.slice(0, 4)" :key="index" class="flex items-center gap-1 text-[0.6rem]">
+                <span class="min-w-0 flex-1 truncate">{{ alt.name }}</span>
+                <button
+                  v-if="alt.workshop_id || alt.url"
+                  type="button"
+                  class="shrink-0 text-accent-cool underline"
+                  @click="modStore.openExternal(alt.url || `https://steamcommunity.com/sharedfiles/filedetails/?id=${alt.workshop_id}`)"
+                >工坊</button>
+              </div>
+            </section>
+
+            <section class="mt-2">
+              <div class="flex items-center gap-1">
+                <span class="text-[0.6rem] font-bold text-text-subtle">标签</span>
+                <button type="button" class="ml-auto text-[0.55rem] text-accent-cool underline" @click="ui.navigate('inventory')">编辑</button>
+              </div>
+              <div class="mt-0.5 flex flex-wrap gap-0.5">
+                <template v-if="selectedUserData.tags?.length">
+                  <span v-for="tag in selectedUserData.tags" :key="tag" class="rounded bg-bg-active px-1 py-0.5 text-[0.55rem]">{{ tag }}</span>
+                </template>
+                <span v-else class="text-[0.55rem] text-text-subtle">无</span>
+              </div>
+              <p v-if="userDataNote" class="mt-1 rounded bg-bg-muted p-1.5 text-[0.6rem] leading-4 text-text-subtle">{{ userDataNote }}</p>
+            </section>
+
             <div class="mt-2 grid grid-cols-2 gap-1">
-              <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.rulesOpen = true">规则</button>
+              <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.sidebarTab = 'rules'">规则</button>
               <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('inventory')">模组页</button>
-              <button class="col-span-2 rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('diagnostics')">依赖与诊断</button>
+              <button class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] hover:bg-bg-hover" @click="ui.navigate('diagnostics')">依赖与诊断</button>
+              <button
+                v-if="workshopUrlOf(selectedMod)"
+                class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] text-accent-cool hover:bg-bg-hover"
+                @click="modStore.openExternal(workshopUrlOf(selectedMod))"
+              >打开工坊</button>
             </div>
           </template>
           <div v-else class="flex h-full flex-col items-center justify-center gap-2 text-center">
             <p class="text-[0.7rem] text-text-subtle">点击任意模组行查看详情</p>
-            <p class="text-[0.6rem] text-text-subtle">拖拽调整顺序 · 右键更多操作 · Ctrl+S 保存</p>
+            <p class="text-[0.6rem] text-text-subtle">拖拽调整顺序 · ↑↓ 切换 · Shift/Ctrl 多选 · 右键更多操作 · Ctrl+S 保存</p>
           </div>
         </div>
       </section>
@@ -48,70 +226,112 @@
       <!-- 中：停用列表（库） -->
       <section
         v-if="ui.sortCols.inactive"
-        class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
-        @dragover="onSectionDragOver"
-        @drop="onSectionDrop('inactive', $event)"
+        ref="inactivePane"
+        class="flex min-h-0 min-w-[300px] flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
+        :style="{ flexGrow: 1 - listSplit }"
       >
-        <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
-          <span class="size-1.5 shrink-0 rounded-full bg-accent-cool"></span>
-          <span class="text-xs font-bold text-text-dim">停用列表</span>
-          <span class="rounded-md bg-bg-muted px-1.5 py-0.5 text-[0.65rem] text-text-subtle">{{ inactiveFiltered.length }} / {{ modStore.inactiveMods.length }} 项</span>
-          <div class="ml-auto flex items-center gap-1">
-            <div class="relative">
-              <AppIcon name="search" :size="11" class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-text-subtle" />
-              <input
-                v-model="inactiveQuery"
-                type="text"
-                placeholder="搜索名称 / packageId"
-                class="w-32 rounded-md border border-border-base bg-bg-inset py-0.5 pl-6 pr-5 text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
-              />
+        <div class="border-b border-border-base px-3 py-2">
+          <div class="flex min-w-0 items-center gap-1.5">
+            <span class="size-1.5 shrink-0 rounded-full bg-accent-cool"></span>
+            <span class="shrink-0 whitespace-nowrap text-xs font-bold text-text-dim">停用列表</span>
+            <span class="shrink-0 whitespace-nowrap rounded-md bg-bg-muted px-1 py-0.5 text-[0.65rem] text-text-subtle" :title="`显示 ${inactiveFiltered.length} / 共 ${modStore.inactiveMods.length} 项`">{{ inactiveFiltered.length }}/{{ modStore.inactiveMods.length }}</span>
+            <div class="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1">
               <button
-                v-if="inactiveQuery"
                 type="button"
-                class="absolute right-1 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text-main"
-                title="清空搜索"
-                @click="inactiveQuery = ''"
-              ><AppIcon name="x" :size="10" /></button>
+                class="flex h-6 w-6 shrink-0 items-center justify-center rounded"
+                :class="inactiveSearchVisible ? 'bg-bg-active text-text-main' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+                title="搜索名称 / packageId"
+                @click="toggleSearchVisible('inactive')"
+              ><AppIcon name="search" :size="12" /></button>
+              <button
+                type="button"
+                class="flex h-6 w-6 shrink-0 items-center justify-center rounded"
+                :class="inactiveSortBy === 'mtime' ? 'bg-accent-primary/15 text-accent-primary' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+                :title="inactiveSortBy === 'mtime' ? '按修改时间排序（点击恢复默认顺序）' : '按修改时间排序'"
+                @click="inactiveSortBy = inactiveSortBy === 'mtime' ? null : 'mtime'"
+              ><AppIcon name="clock" :size="12" /></button>
+              <button
+                type="button"
+                class="flex h-6 w-6 shrink-0 items-center justify-center rounded"
+                :class="inactiveDesc ? 'bg-accent-primary/15 text-accent-primary' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+                title="降序"
+                @click="inactiveDesc = !inactiveDesc"
+              ><AppIcon name="sort" :size="12" /></button>
+              <div v-show="inactiveSearchVisible" class="relative min-w-0 max-w-36 flex-1">
+                <AppIcon name="search" :size="11" class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-text-subtle" />
+                <input
+                  v-model="inactiveQuery"
+                  type="text"
+                  placeholder="搜索名称 / packageId"
+                  class="w-full min-w-0 rounded-md border border-border-base bg-bg-inset py-1 pl-6 pr-5 text-xs text-text-main outline-none focus:border-accent-primary/60"
+                />
+                <button
+                  v-if="inactiveQuery"
+                  type="button"
+                  class="absolute right-1 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text-main"
+                  title="清空搜索"
+                  @click="inactiveQuery = ''"
+                ><AppIcon name="x" :size="10" /></button>
+              </div>
+              <button
+                type="button"
+                class="flex shrink-0 items-center rounded-md border border-border-base bg-bg-muted px-1 py-1"
+                :class="inactiveHasFilter ? 'text-accent-primary' : inactiveFiltersOpen ? 'text-text-main' : 'text-text-subtle hover:text-text-main'"
+                :title="inactiveFiltersOpen ? '隐藏来源筛选行' : '显示来源筛选行'"
+                @click="inactiveFiltersOpen = !inactiveFiltersOpen"
+              ><RsIcon :name="inactiveFiltersOpen ? 'filter' : 'nofilter'" :size="13" /></button>
             </div>
+          </div>
+          <div v-show="inactiveFiltersOpen" class="no-scrollbar mt-1 flex h-6 items-center gap-0.5 overflow-x-auto overflow-y-hidden">
+            <span class="mr-1 shrink-0 text-[0.6rem] text-text-subtle">来源</span>
             <button
               v-for="chip in sourceChips"
               :key="`inactive-${chip.value}`"
               type="button"
-              class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
-              :class="inactiveSourceFilter === chip.value ? 'bg-bg-active text-text-main' : 'text-text-subtle hover:bg-bg-hover'"
+              class="flex h-5 w-5 shrink-0 items-center justify-center rounded"
+              :class="inactiveSourceFilter === chip.value ? 'bg-bg-active text-text-main' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+              :title="chip.label"
+              :aria-label="chip.label"
               @click="inactiveSourceFilter = chip.value"
-            >{{ chip.label }}</button>
+            ><RsIcon v-if="chip.rs" :name="chip.rs" :size="13" /><AppIcon v-else :name="chip.icon" :size="12" /></button>
           </div>
         </div>
-        <div class="flex-1 overflow-y-auto">
-          <div
-            v-for="mod in inactiveFiltered"
-            :key="mod.packageId"
-            draggable="true"
-            class="row-cv flex cursor-pointer items-center gap-2 border-b border-l-2 border-border-base/50 px-3 py-1.5 text-xs"
-            :style="{ borderLeftColor: stripeColor(mod) }"
-            :class="[
-              selectedId === mod.packageId ? 'bg-accent-primary/10 text-text-main' : 'text-text-dim hover:bg-bg-hover',
-              dragPid === mod.packageId ? 'opacity-40' : '',
-              dropHint.list === 'inactive' && dropHint.pid === mod.packageId
-                ? (dropHint.where === 'before' ? 'drop-before' : 'drop-after')
-                : '',
-            ]"
-            :title="rowTitle(mod, '点击查看详情；拖动可调整顺序')"
-            @click="select(mod.packageId)"
-            @dragstart="startDrag(mod.packageId, 'inactive', $event)"
-            @dragover="onRowDragOver(mod.packageId, 'inactive', $event)"
-            @drop="onRowDrop(mod.packageId, 'inactive', $event)"
+        <div class="flex min-h-0 flex-1 flex-col">
+          <VirtualDragList
+            v-model="inactiveFiltered"
+            data-key="packageId"
+            :size="30"
+            class="min-h-0 flex-1"
+            :group="{ name: 'mods', put: true }"
+            :get-drag-meta="inactiveDragMeta"
+            data-tour="sorting-inactive-list"
+            @drag="vdlDragStart('inactive', $event)"
+            @drop="vdlDrop('inactive', $event)"
             @dragend="endDrag"
           >
-            <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
-            <AppIcon :name="sourceIconOf(mod)" :size="13" :title="sourceLabelOf(mod)" :class="sourceClassOf(mod)" />
-            <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
+            <template #item="{ record: mod }">
+              <div
+                class="select-trigger flex h-full cursor-pointer items-center gap-2 overflow-hidden border-b border-l-2 border-border-base/50 px-3 text-xs"
+                :style="{ borderLeftColor: stripeColor(mod) }"
+                :data-pid="mod.packageId"
+                :class="[
+                  isSelected(mod.packageId)
+                    ? (selectedId === mod.packageId ? 'bg-accent-primary/20 text-text-main ring-1 ring-inset ring-accent-primary/40' : 'bg-accent-primary/10 text-text-main')
+                    : 'text-text-dim hover:bg-bg-hover',
+                  dragPids.includes(mod.packageId) ? 'opacity-40' : '',
+                ]"
+                :title="rowTitle(mod, '点击查看详情；Shift 连选 / Ctrl 点选；拖动可调整顺序')"
+                @click="onRowSelect(mod, 'inactive', $event)"
+                @contextmenu.prevent="openCtx(mod, $event, 'inactive')"
+              >
+                <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
+                <RsIcon :name="sourceIconOf(mod)" :size="14" :title="sourceLabelOf(mod)" />
+                <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
             <span
               v-if="lpBadgeOf(mod.packageId)"
-              class="flex shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
+              class="flex max-w-[9rem] shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
               :title="lpBadgeTitle(mod.packageId)"
-            ><AppIcon name="languages" :size="9" />{{ lpBadgeOf(mod.packageId) }}</span>
+            ><AppIcon name="languages" :size="9" /><span class="min-w-0 truncate">{{ lpBadgeOf(mod.packageId) }}</span></span>
             <span
               v-if="mpBadgeOf(mod.packageId)"
               class="shrink-0 rounded px-1 text-[0.55rem] font-bold"
@@ -129,43 +349,64 @@
               title="重新启用（追加到列表末尾）"
               @click.stop="modStore.enableMod(mod.packageId)"
             ><AppIcon name="plus" :size="10" />启用</button>
-          </div>
+              </div>
+            </template>
+          </VirtualDragList>
           <p v-if="!inactiveFiltered.length" class="p-3 text-center text-[0.65rem] leading-4 text-text-subtle">
-            {{ modStore.inactiveMods.length ? '当前筛选/搜索条件下没有模组。' : '把启用列表中的模组拖到这里停用；保存后写入 ModsConfig。' }}
+            {{ inactiveQuery || inactiveSourceFilter !== 'all'
+              ? `没有匹配“${inactiveQuery || '当前筛选'}”的模组。`
+              : modStore.inactiveMods.length
+                ? '当前筛选条件下没有模组。'
+                : '把启用列表中的模组拖到这里停用；保存后写入 ModsConfig。' }}
           </p>
         </div>
       </section>
 
+      <!-- 两列表之间的分隔条：左右拖动分配宽度，双击恢复 50/50 -->
+      <div
+        v-if="ui.sortCols.inactive"
+        class="group relative w-2 shrink-0 cursor-col-resize touch-none rounded bg-bg-inset/40 hover:bg-accent-primary/10"
+        role="separator"
+        aria-orientation="vertical"
+        title="左右拖动调整两栏宽度；双击恢复 50/50"
+        @pointerdown="startListSplit"
+        @dblclick="resetListSplit"
+      >
+        <span class="pointer-events-none absolute left-1/2 top-1/2 h-10 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border-strong transition-colors group-hover:bg-accent-primary"></span>
+      </div>
+
       <!-- 右：启用列表（排序主区） -->
       <section
-        class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
-        @dragover="onSectionDragOver"
-        @drop="onSectionDrop('active', $event)"
+        class="flex min-h-0 min-w-[300px] flex-1 flex-col rounded-md border border-border-base bg-bg-surface"
+        :style="{ flexGrow: listSplit }"
       >
         <div class="border-b border-border-base px-3 py-2">
-          <div class="flex items-center gap-2">
+          <div class="flex min-w-0 items-center gap-1.5">
             <span class="size-1.5 shrink-0 rounded-full bg-accent-success"></span>
-            <span class="text-xs font-bold text-text-dim">启用列表</span>
-            <span class="rounded-md bg-bg-muted px-1.5 py-0.5 text-[0.65rem] text-text-subtle">{{ activeCount }} 项</span>
-            <span
-              v-if="dropPosition"
-              class="rounded bg-accent-primary/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-primary"
-            >插入到 #{{ dropPosition }}</span>
+            <span class="shrink-0 whitespace-nowrap text-xs font-bold text-text-dim">启用列表</span>
+            <span class="shrink-0 whitespace-nowrap rounded-md bg-bg-muted px-1 py-0.5 text-[0.65rem] text-text-subtle" :title="`显示 ${filtered.length} / 共 ${modStore.activeMods.length} 项`">{{ filtered.length }}/{{ modStore.activeMods.length }}</span>
             <button
               v-if="modStore.sortWarnings.length || modStore.issues.length"
               type="button"
-              class="flex items-center gap-1 rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-warn hover:bg-accent-warn/25"
-              title="点击查看冲突与问题"
+              class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] font-bold text-accent-warn hover:bg-accent-warn/25"
+              :title="`冲突与问题 ${modStore.sortWarnings.length + modStore.issues.length} 项，点击查看`"
               @click="ui.issuesOpen = true"
-            ><AppIcon name="alert" :size="11" />冲突/问题 {{ modStore.sortWarnings.length + modStore.issues.length }}</button>
-            <div class="ml-auto flex items-center gap-1">
-              <div class="relative">
+            ><AppIcon name="alert" :size="11" />{{ modStore.sortWarnings.length + modStore.issues.length }}</button>
+            <div class="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1">
+              <button
+                type="button"
+                class="flex h-6 w-6 shrink-0 items-center justify-center rounded"
+                :class="activeSearchVisible ? 'bg-bg-active text-text-main' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+                title="搜索名称 / packageId"
+                @click="toggleSearchVisible('active')"
+              ><AppIcon name="search" :size="12" /></button>
+              <div v-show="activeSearchVisible" class="relative min-w-0 max-w-36 flex-1">
                 <AppIcon name="search" :size="11" class="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-text-subtle" />
                 <input
                   v-model="query"
                   type="text"
                   placeholder="搜索名称 / packageId"
-                  class="w-36 rounded-md border border-border-base bg-bg-inset py-1 pl-6 pr-5 text-xs text-text-main outline-none focus:border-accent-primary/60"
+                  class="w-full min-w-0 rounded-md border border-border-base bg-bg-inset py-1 pl-6 pr-5 text-xs text-text-main outline-none focus:border-accent-primary/60"
                 />
                 <button
                   v-if="query"
@@ -177,15 +418,15 @@
               </div>
               <button
                 type="button"
-                class="flex items-center rounded-md border border-border-base bg-bg-muted px-1.5 py-1"
+                class="flex shrink-0 items-center rounded-md border border-border-base bg-bg-muted px-1 py-1"
                 :class="hasActiveFilter ? 'text-accent-primary' : filtersOpen ? 'text-text-main' : 'text-text-subtle hover:text-text-main'"
                 :title="filtersOpen ? '隐藏来源/状态筛选行' : '显示来源/状态筛选行'"
                 @click="filtersOpen = !filtersOpen"
-              ><AppIcon name="filter" :size="12" /></button>
-              <div class="relative">
+              ><RsIcon :name="filtersOpen ? 'filter' : 'nofilter'" :size="13" /></button>
+              <div class="relative shrink-0">
                 <button
                   type="button"
-                  class="flex items-center rounded-md border border-border-base bg-bg-muted px-1.5 py-1 text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                  class="flex items-center rounded-md border border-border-base bg-bg-muted px-1 py-1 text-text-subtle hover:bg-bg-hover hover:text-text-main"
                   title="显示/隐藏列"
                   @click="colsOpen = !colsOpen"
                 ><AppIcon name="columns" :size="12" /></button>
@@ -208,29 +449,33 @@
               </div>
             </div>
           </div>
-          <div v-show="filtersOpen" class="mt-1 flex flex-wrap items-center gap-0.5">
-            <span class="mr-1 text-[0.6rem] text-text-subtle">来源</span>
+          <div v-show="filtersOpen" class="no-scrollbar mt-1 flex h-6 items-center gap-0.5 overflow-x-auto overflow-y-hidden">
+            <span class="mr-1 shrink-0 text-[0.6rem] text-text-subtle">来源</span>
             <button
               v-for="chip in sourceChips"
               :key="`active-${chip.value}`"
               type="button"
-              class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
-              :class="sourceFilter === chip.value ? 'bg-bg-active text-text-main' : 'text-text-subtle hover:bg-bg-hover'"
+              class="flex h-5 w-5 shrink-0 items-center justify-center rounded"
+              :class="sourceFilter === chip.value ? 'bg-bg-active text-text-main' : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+              :title="chip.label"
+              :aria-label="chip.label"
               @click="sourceFilter = chip.value"
-            >{{ chip.label }}</button>
-            <span class="mx-1 h-3 w-px bg-border-base"></span>
-            <span class="mr-1 text-[0.6rem] text-text-subtle">状态</span>
+            ><RsIcon v-if="chip.rs" :name="chip.rs" :size="13" /><AppIcon v-else :name="chip.icon" :size="12" /></button>
+            <span class="mx-1 h-3 w-px shrink-0 bg-border-base"></span>
+            <span class="mr-1 shrink-0 text-[0.6rem] text-text-subtle">状态</span>
             <button
               v-for="chip in filterChips"
               :key="chip.value"
               type="button"
-              class="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
-              :class="filter === chip.value ? chip.active : 'text-text-subtle hover:bg-bg-hover'"
+              class="flex h-5 w-5 shrink-0 items-center justify-center rounded"
+              :class="filter === chip.value ? chip.active : 'text-text-subtle hover:bg-bg-hover hover:text-text-main'"
+              :title="chip.label"
+              :aria-label="chip.label"
               @click="filter = chip.value"
-            ><AppIcon v-if="chip.icon" :name="chip.icon" :size="10" />{{ chip.label }}</button>
+            ><RsIcon v-if="chip.rs" :name="chip.rs" :size="13" /><AppIcon v-else :name="chip.icon" :size="12" /></button>
           </div>
         </div>
-        <div data-tour="sorting-active-list" data-explanation="启用列表:当前游戏加载顺序。拖拽跨栏调序,插入线决定落点;右键更多操作" class="flex-1 overflow-y-auto">
+        <div class="flex min-h-0 flex-1 flex-col">
           <div v-if="isEmpty && !modStore.isScanning" class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
             <p class="text-sm font-bold text-text-main">未检测到游戏</p>
             <p class="max-w-[320px] text-xs leading-4 text-text-subtle">请先配置 RimWorld 游戏目录，RimForge 会自动扫描模组与 ModsConfig.xml。</p>
@@ -246,36 +491,43 @@
             >去设置页手动配置 →</button>
           </div>
           <template v-else>
-            <div
-              v-for="mod in filtered"
-              :key="mod.packageId"
-              draggable="true"
-              class="row-cv flex cursor-pointer items-center gap-2 border-b border-l-2 border-border-base/50 px-3 py-1.5 text-xs"
-              :style="{ borderLeftColor: stripeColor(mod) }"
-              :class="[
-                selectedId === mod.packageId ? 'bg-accent-primary/10 text-text-main' : 'text-text-dim hover:bg-bg-hover',
-                dragPid === mod.packageId ? 'opacity-40' : '',
-                dropHint.list === 'active' && dropHint.pid === mod.packageId
-                  ? (dropHint.where === 'before' ? 'drop-before' : 'drop-after')
-                  : '',
-              ]"
-              :title="rowTitle(mod)"
-              @click="select(mod.packageId)"
-              @contextmenu.prevent="openCtx(mod, $event)"
-              @dragstart="startDrag(mod.packageId, 'active', $event)"
-              @dragover="onRowDragOver(mod.packageId, 'active', $event)"
-              @drop="onRowDrop(mod.packageId, 'active', $event)"
+            <VirtualDragList
+              v-model="filtered"
+              data-key="packageId"
+              :size="30"
+              class="min-h-0 flex-1"
+              :group="{ name: 'mods', put: true }"
+              :get-drag-meta="activeDragMeta"
+              data-tour="sorting-active-list"
+              data-explanation="启用列表:当前游戏加载顺序。拖拽调序,插入线决定落点;右键更多操作"
+              @drag="vdlDragStart('active', $event)"
+              @drop="vdlDrop('active', $event)"
               @dragend="endDrag"
             >
-              <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
-              <AppIcon :name="sourceIconOf(mod)" :size="13" :title="sourceLabelOf(mod)" :class="sourceClassOf(mod)" />
-              <span class="w-7 text-right font-mono text-text-subtle">{{ positionOf(mod.packageId) }}</span>
+              <template #item="{ record: mod }">
+                <div
+                  class="select-trigger flex h-full cursor-pointer items-center gap-2 overflow-hidden border-b border-l-2 border-border-base/50 px-3 text-xs"
+                  :style="{ borderLeftColor: stripeColor(mod) }"
+                  :data-pid="mod.packageId"
+                  :class="[
+                    isSelected(mod.packageId)
+                      ? (selectedId === mod.packageId ? 'bg-accent-primary/20 text-text-main ring-1 ring-inset ring-accent-primary/40' : 'bg-accent-primary/10 text-text-main')
+                      : 'text-text-dim hover:bg-bg-hover',
+                    dragPids.includes(mod.packageId) ? 'opacity-40' : '',
+                  ]"
+                  :title="rowTitle(mod, '点击查看详情；Shift 连选 / Ctrl 点选；拖动可调整顺序')"
+                  @click="onRowSelect(mod, 'active', $event)"
+                  @contextmenu.prevent="openCtx(mod, $event, 'active')"
+                >
+                  <span class="cursor-grab select-none text-text-subtle" title="拖动排序">⠿</span>
+                  <RsIcon :name="sourceIconOf(mod)" :size="14" :title="sourceLabelOf(mod)" />
+              <span class="w-7 text-right font-mono text-text-subtle tabular-nums">{{ positionOf(mod.packageId) }}</span>
               <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
               <span
                 v-if="lpBadgeOf(mod.packageId)"
-                class="flex shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
+                class="flex max-w-[9rem] shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
                 :title="lpBadgeTitle(mod.packageId)"
-              ><AppIcon name="languages" :size="9" />{{ lpBadgeOf(mod.packageId) }}</span>
+              ><AppIcon name="languages" :size="9" /><span class="min-w-0 truncate">{{ lpBadgeOf(mod.packageId) }}</span></span>
               <span
                 v-if="mpBadgeOf(mod.packageId)"
                 class="shrink-0 rounded px-1 text-[0.55rem] font-bold"
@@ -288,24 +540,31 @@
                 title="AI 草稿建议改动此行(拖拽不受影响)"
               >AI</span>
               <span
+                v-if="interlockOf(mod.packageId)"
+                class="shrink-0 rounded bg-accent-cool/15 px-1 text-[0.55rem] font-bold text-accent-cool"
+                :title="interlockTitle(mod.packageId)"
+              >链</span>
+              <span
                 v-if="severityOf(mod)"
                 class="flex h-4 w-4 shrink-0 items-center justify-center"
                 :title="issueTooltip(mod)"
               >
-                <AppIcon
-                  :name="severityOf(mod) === 'error' ? 'x-circle' : 'alert'"
-                  :size="12"
-                  :class="severityOf(mod) === 'error' ? 'text-accent-danger' : 'text-accent-warn'"
-                />
+                  <RsIcon :name="severityOf(mod) === 'error' ? 'error' : 'warning'" :size="13" />
               </span>
-            </div>
-            <p v-if="!filtered.length && !isEmpty" class="p-4 text-center text-xs text-text-subtle">无匹配项</p>
+                </div>
+              </template>
+            </VirtualDragList>
+            <p v-if="!filtered.length && !isEmpty" class="p-4 text-center text-xs text-text-subtle">
+              {{ query || sourceFilter !== 'all' || filter !== 'all'
+                ? `没有匹配“${query || '当前筛选'}”的模组。`
+                : '无匹配项' }}
+            </p>
           </template>
         </div>
       </section>
 
       <!-- 最右：侧栏（标签 + 操作按钮组） -->
-      <section v-if="ui.sortCols.sidebar" class="flex w-64 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
+      <section v-if="ui.sortCols.sidebar" ref="sidebarPane" class="flex min-h-0 w-64 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="flex gap-1 border-b border-border-base p-1">
           <TabButton v-for="tab in tabs" :key="tab.id" :active="ui.sidebarTab === tab.id" @click="ui.sidebarTab = tab.id">
             {{ tab.label }}
@@ -383,6 +642,90 @@
             </div>
           </template>
 
+          <!-- 联锁：整组移动 -->
+          <template v-else-if="ui.sidebarTab === 'interlock'">
+            <p class="mb-2 text-[0.6rem] leading-4">
+              联锁内的模组在自动排序和拖动时保持相邻、整组移动；一个模组只能属于一个联锁。
+            </p>
+            <p v-if="!modStore.interlocks.length" class="rounded-md border border-dashed border-border-base px-2 py-3 text-center text-[0.65rem]">
+              在启用列表选中 2 项以上，点顶部「创建联锁」。
+            </p>
+            <div
+              v-for="item in modStore.interlocks"
+              :key="item.id"
+              class="mb-1 rounded-md border border-border-base bg-bg-muted px-2 py-1.5"
+            >
+              <div class="flex items-center gap-1">
+                <span class="min-w-0 flex-1 truncate font-semibold text-text-dim">{{ item.name }} · {{ item.count }} 项</span>
+                <button
+                  type="button"
+                  class="rounded px-1.5 py-0.5 text-[0.6rem] text-accent-danger hover:bg-bg-hover"
+                  title="解除该联锁"
+                  @click="modStore.deleteInterlock(item.id)"
+                >解除</button>
+              </div>
+              <p class="mt-0.5 break-words text-[0.6rem] leading-4 text-text-subtle">{{ interlockNames(item) }}</p>
+            </div>
+          </template>
+
+          <template v-else-if="ui.sidebarTab === 'rules'">
+            <!-- 规则随模组走(RimSort 语义)+ RimCrow ModRuleEditor 能力;独立规则页已并入此页签 -->
+            <template v-if="selectedMod">
+              <div class="mb-1 text-[0.65rem] font-bold text-text-subtle">生效规则（{{ modRules.length }}）</div>
+              <div class="mb-2 max-h-56 overflow-auto rounded-md border border-border-base">
+                <div v-for="(rule, index) in modRules" :key="index" class="border-b border-border-base/40 px-2 py-1 text-[0.65rem]">
+                  <div class="flex items-center gap-1.5">
+                    <span class="rounded px-1" :class="ruleTypeClass(rule.type)">{{ rule.type }}</span>
+                    <span class="min-w-0 flex-1 truncate text-text-dim">{{ rule.owner }}</span>
+                    <span class="text-text-subtle">→</span>
+                    <span class="min-w-0 flex-1 truncate font-mono text-text-subtle">{{ rule.target }}</span>
+                  </div>
+                  <div class="mt-0.5 flex items-center gap-1">
+                    <span class="rounded bg-bg-active px-1 text-[0.55rem] text-text-subtle" :title="ruleOriginTitle(rule.origin)">{{ rule.origin }}</span>
+                    <span v-if="rule.reason || rule.comment" class="min-w-0 flex-1 truncate text-[0.55rem] text-text-subtle" :title="rule.reason || rule.comment">{{ rule.reason || rule.comment }}</span>
+                    <button
+                      v-if="rule.origin === 'user'"
+                      type="button"
+                      class="shrink-0 rounded px-1 text-accent-danger hover:bg-bg-hover hover:underline"
+                      title="删除这条用户规则"
+                      @click="modStore.removeUserRule(rule.owner, rule.type, rule.target)"
+                    >删</button>
+                  </div>
+                </div>
+                <p v-if="!modRules.length" class="p-2 text-center text-[0.65rem] text-text-subtle">该模组暂无规则（自带 / 用户 / 社区）。</p>
+              </div>
+              <div class="rounded-md border border-border-base bg-bg-muted p-2">
+                <div class="mb-1 text-[0.65rem] font-bold text-text-subtle">为「{{ aliasOf(selectedMod) }}」添加用户规则</div>
+                <select v-model="ruleForm.type" class="mb-1 w-full rounded border border-border-base bg-bg-inset px-1.5 py-1 text-[0.65rem]">
+                  <option value="loadAfter">loadAfter（在目标之后）</option>
+                  <option value="loadBefore">loadBefore（在目标之前）</option>
+                  <option value="incompatibleWith">incompatibleWith（不兼容）</option>
+                </select>
+                <input v-model="ruleForm.target" type="text" list="rule-target-pids" placeholder="目标 packageId" class="mb-1 w-full rounded border border-border-base bg-bg-inset px-1.5 py-1 font-mono text-[0.65rem]" />
+                <datalist id="rule-target-pids">
+                  <option v-for="mod in modStore.activeMods" :key="mod.packageId" :value="mod.packageId" />
+                </datalist>
+                <input v-model="ruleForm.comment" type="text" placeholder="理由 / 备注（可选）" class="mb-1 w-full rounded border border-border-base bg-bg-inset px-1.5 py-1 text-[0.65rem]" />
+                <button type="button" class="flex w-full items-center justify-center gap-1 rounded bg-accent-primary px-2 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary/90" @click="addModRule"><AppIcon name="plus" :size="11" />添加规则</button>
+                <p class="mt-1 text-[0.6rem] leading-4 text-text-subtle">用户规则参与自动排序、冲突检测与 MCP 诊断。</p>
+              </div>
+            </template>
+            <p v-else class="text-[0.65rem] text-text-subtle">在列表中选中一个模组，查看与编辑它的规则。</p>
+            <div class="mt-2 flex items-center gap-1 rounded-md border border-border-base bg-bg-muted px-2 py-1.5 text-[0.6rem]">
+              <span class="min-w-0 flex-1 truncate text-text-subtle">{{ rulesDbSummary }}</span>
+              <button type="button" class="flex shrink-0 items-center gap-0.5 rounded bg-bg-active px-1.5 py-0.5 font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="updateRulesDb"><AppIcon name="download" :size="10" />{{ rulesDbInfo?.installed ? '更新' : '下载' }}</button>
+            </div>
+            <div v-if="ruleConflicts.length" data-tour="rules-conflicts" data-explanation="规则冲突面板:两层规则互相矛盾时列在这里;点「刷新」重算" class="mt-2 rounded-md border border-accent-danger/30 bg-accent-danger/5 p-2 text-[0.6rem]">
+              <div class="mb-1 flex items-center gap-1">
+                <span class="font-bold text-accent-danger">规则冲突（{{ ruleConflicts.length }}）</span>
+                <button class="ml-auto rounded bg-bg-muted p-0.5 hover:bg-bg-hover" title="重新计算规则冲突" @click="modStore.loadRuleConflicts()"><AppIcon name="refresh" :size="10" /></button>
+              </div>
+              <div v-for="conflict in ruleConflicts" :key="conflict.id" class="mb-1">
+                <span class="rounded bg-accent-danger/15 px-1 font-bold">{{ conflict.type }}</span>
+                <span class="ml-1 text-text-dim">{{ conflict.message }}</span>
+              </div>
+            </div>
+          </template>
           <!-- 备份：快照列表（快照的家,独立页已取消），可直接恢复 -->
           <template v-else>
             <div class="mb-2 flex items-center justify-between">
@@ -459,8 +802,8 @@
             <button
               type="button"
               class="flex items-center justify-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
-              title="导入其他软件的排序清单（八格式自动识别,只进不出）"
-              @click="importOpen = true"
+              title="导入其他软件的排序清单（十格式自动识别,只进不出）"
+              @click="ui.importOpen = true"
             ><AppIcon name="download" :size="11" />导入清单</button>
             <button
               type="button"
@@ -493,35 +836,46 @@
         :key="item.label"
         type="button"
         class="block w-full px-3 py-1.5 text-left text-xs text-text-dim hover:bg-bg-hover hover:text-text-main"
-        @click="item.run()"
+        @click="item.run(); closeCtx()"
       >{{ item.label }}</button>
     </div>
 
     </div>
 
+    <ImageZoomViewer
+      :open="previewZoomOpen && !!selectedPreview"
+      :src="selectedPreview || ''"
+      :title="selectedMod?.name || '模组预览图'"
+      @close="previewZoomOpen = false"
+    />
+
     <!-- 导入清单浮层(只进不出) -->
-    <ImportOrderOverlay v-if="importOpen" @close="importOpen = false" />
+    <ImportOrderOverlay v-if="ui.importOpen" :preset="ui.importPreset" @close="ui.importOpen = false" />
   </div>
 </template>
 
 <script setup>
 import { confirmRestoreSnapshot } from '../lib/snapshots'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useConfirmStore } from '../stores/confirm'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
 import { call } from '../lib/bridge'
+import { nextSelection, selectAll, invertSelection, stepSelection } from '../lib/selection'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
-import ImportOrderOverlay from '../components/ImportOrderOverlay.vue'
 import PlanBanner from '../components/PlanBanner.vue'
 import AliasDraftBanner from '../components/AliasDraftBanner.vue'
 import AppIcon from '../components/AppIcon.vue'
+import RsIcon from '../components/RsIcon.vue'
+import VirtualDragList from '../components/VirtualDragList.vue'
+import ImageZoomViewer from '../components/ImageZoomViewer.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
+const confirm = useConfirmStore()
 
 // 「导入清单」浮层(传输页折叠的家)与备份页签「显示全部」
-const importOpen = ref(false)
 const backupShowAll = ref(false)
 
 // AI 草稿行内 badge:changes[] 里所有 package_id 都标(不分 op 不分栏,拖拽热区不变)
@@ -534,21 +888,53 @@ async function onCopyOrder() {
   if (res?.error) toast.error(res.error.message)
 }
 
+const EXTERNAL_LABELS = {
+  mods_config: 'ModsConfig.xml',
+  saves: '存档目录',
+  mods: '本地模组目录',
+  workshop: '工坊目录',
+}
+
+const externalLabel = computed(() =>
+  modStore.externalChanges.map((key) => EXTERNAL_LABELS[key] || key).join(' / ')
+)
+
+async function reloadExternal() {
+  if (modStore.isDirty) {
+    const ok = await confirm.ask({
+      title: '重新载入会丢掉未保存的改动？',
+      message: '当前启用列表有未保存的修改。继续载入会把列表换成磁盘上的版本（可先保存或取消）。',
+      confirmLabel: '仍然载入',
+      danger: true,
+    })
+    if (!ok) return
+  }
+  await modStore.loadWorkspace()
+  await modStore.loadIssues()
+  await modStore.loadSnapshots()
+  await modStore.loadInterlocks()
+  modStore.clearExternalChanges()
+}
+
 const tabs = [
   { id: 'temp', label: '临时' },
   { id: 'group', label: '分组' },
+  { id: 'interlock', label: '联锁' },
+  { id: 'rules', label: '规则' },
   { id: 'backup', label: '备份' },
 ]
 
 const query = ref('')
 const selectedId = ref(null)
+const selectedIds = ref([])
+const selectionAnchor = ref(null)
+const selectionScope = ref(null)
 const filter = ref('all')
 const sourceFilter = ref('all')
 const inactiveSourceFilter = ref('all')
 const dragPid = ref(null)
+const dragPids = ref([])
 const dragFrom = ref(null)
-// RimSort 的 InternalMove 语义：插入线画在目标行的上半/下半，落点决定最终序号。
-const dropHint = reactive({ pid: null, list: null, where: 'before' })
 function rowTitle(mod, hint = '') {
   const alias = modStore.userData?.[mod.packageId]?.alias?.trim()
   const base = `${alias ? `${alias}（${mod.name}）` : mod.name} · packageId：${mod.packageId}`
@@ -557,26 +943,23 @@ function rowTitle(mod, hint = '') {
 
 // RimSort 行语义：别名优先显示，用户颜色做左侧色条
 function aliasOf(mod) {
-  return modStore.userData?.[mod.packageId]?.alias?.trim() || mod.name
+  return modStore.displayOf(mod)
 }
 
 // RimSort 行首来源图标语义：工坊=Steam、核心/DLC=Ludeon 星标、本地=文件夹
+// RimSort ModListIcons 资产语义(已获授权):工坊=Steam、核心/DLC=Ludeon、本地=文件夹
 const SOURCE_ICONS = {
-  workshop: { icon: 'steam', cls: 'text-accent-cool', label: 'Steam 创意工坊模组' },
-  core: { icon: 'star', cls: 'text-accent-primary', label: 'RimWorld 核心 / DLC' },
-  local: { icon: 'folder', cls: 'text-text-subtle', label: '本地模组' },
+  workshop: { icon: 'steam', label: 'Steam 创意工坊模组' },
+  core: { icon: 'ludeon', label: 'RimWorld 核心 / DLC' },
+  local: { icon: 'local', label: '本地模组' },
 }
 
 function sourceMeta(mod) {
-  return SOURCE_ICONS[mod.source] || { icon: 'box', cls: 'text-text-subtle', label: mod.source || '模组' }
+  return SOURCE_ICONS[mod.source] || { icon: 'local', label: mod.source || '模组' }
 }
 
 function sourceIconOf(mod) {
   return sourceMeta(mod).icon
-}
-
-function sourceClassOf(mod) {
-  return sourceMeta(mod).cls
 }
 
 function sourceLabelOf(mod) {
@@ -619,9 +1002,21 @@ async function loadLanguagePacks() {
   lpMap.value = map
 }
 
+// 语言码 → 原生显示名;labels 与 codes 平行,长度不符时退回码列表(旧载荷兼容)
+function lpLabelList(pack) {
+  const codes = (pack.languages || []).filter(Boolean)
+  const labels = (pack.language_labels || []).filter(Boolean)
+  return { codes, list: labels.length === codes.length ? labels : codes }
+}
+
 function lpBadgeOf(packageId) {
   const pack = lpMap.value[String(packageId || '').toLowerCase()]
-  return pack ? pack.languages.join('/') : ''
+  if (!pack) return ''
+  const { codes, list } = lpLabelList(pack)
+  if (!codes.length) return '语言包'
+  if (codes.length <= 3) return list.join('/')
+  const index = codes.findIndex((item) => /^zh/i.test(item))
+  return `${list[index] || list[0]} 等 ${codes.length} 种`
 }
 
 function lpBadgeTitle(packageId) {
@@ -631,7 +1026,12 @@ function lpBadgeTitle(packageId) {
     .map((owner) => owner.name || owner.package_id)
     .join('、')
   const target = owners || '未识别目标'
-  return `翻译语言包 → ${target}(置信度:${pack.summary_confidence};支持语言:${pack.languages.join('/')})`
+  const { codes, list } = lpLabelList(pack)
+  const pairs = codes.map((code, i) => (list[i] && list[i] !== code ? `${list[i]}(${code})` : code))
+  const shown = pairs.length > 12
+    ? `${pairs.slice(0, 12).join('、')} 等 ${pairs.length} 种`
+    : pairs.join('、')
+  return `翻译语言包 → ${target}(置信度:${pack.summary_confidence};支持语言:${shown})`
 }
 
 function stripeColor(mod) {
@@ -650,53 +1050,123 @@ function positionOf(packageId) {
   return modStore.activeIds.indexOf(packageId) + 1
 }
 
+function interlockOf(packageId) {
+  return modStore.interlocks.find((item) => item.chain.includes(packageId)) || null
+}
+
+function interlockTitle(packageId) {
+  const item = interlockOf(packageId)
+  if (!item) return ''
+  const names = item.chain
+    .map((pid) => modStore.modNameMap[pid] || pid)
+    .join(' → ')
+  return `联锁「${item.name}」：${names}（整组移动）`
+}
+
+function interlockNames(item) {
+  return item.chain.map((pid) => modStore.modNameMap[pid] || pid).join(' → ')
+}
+
+function chainForDrag(packageId, list = 'active') {
+  if (isSelected(packageId) && selectionScope.value === list && selectedIds.value.length > 1) {
+    const pool = list === 'active'
+      ? modStore.activeIds
+      : modStore.inactiveMods.map((mod) => mod.packageId)
+    const wanted = new Set(selectedIds.value)
+    if (list === 'active') {
+      for (const id of selectedIds.value) {
+        const item = interlockOf(id)
+        if (item) for (const member of item.chain) wanted.add(member)
+      }
+    }
+    return pool.filter((id) => wanted.has(id))
+  }
+  if (list === 'active') {
+    const item = interlockOf(packageId)
+    if (item) {
+      const members = modStore.activeIds.filter((id) => item.chain.includes(id))
+      if (members.length > 1) return members
+    }
+  }
+  return [packageId]
+}
+
 const filterChips = [
-  { value: 'all', label: '全部', active: 'bg-bg-active text-text-main' },
-  { value: 'error', label: '有错误', icon: 'x-circle', active: 'bg-accent-danger/15 text-accent-danger' },
-  { value: 'warning', label: '有警告', icon: 'alert', active: 'bg-accent-warn/15 text-accent-warn' },
+  { value: 'all', label: '全部状态', icon: 'layers', active: 'bg-bg-active text-text-main' },
+  { value: 'error', label: '有错误', rs: 'error', active: 'bg-accent-danger/15 text-accent-danger' },
+  { value: 'warning', label: '有警告', rs: 'warning', active: 'bg-accent-warn/15 text-accent-warn' },
 ]
 
+// RimSort 列头语义:筛选芯片图标化;rs = RimSort 原版资产(ModListIcons 语义,已获授权)
 const sourceChips = [
-  { value: 'all', label: '全部' },
-  { value: 'workshop', label: '工坊' },
-  { value: 'local', label: '本地' },
-  { value: 'core', label: '核心' },
+  { value: 'all', label: '全部来源', icon: 'layers' },
+  { value: 'workshop', label: '工坊模组', rs: 'steam' },
+  { value: 'local', label: '本地模组', rs: 'local' },
+  { value: 'core', label: '核心 / DLC', rs: 'ludeon' },
 ]
 
-const ctx = reactive({ visible: false, x: 0, y: 0, packageId: '' })
+const ctx = reactive({ visible: false, x: 0, y: 0, packageId: '', list: 'active' })
 
 const ctxItems = computed(() => {
+  if (selectedCount.value > 1) {
+    const items = []
+    if (selectedActiveIds.value.length) {
+      items.push({ label: `停用所选（${selectedActiveIds.value.length}）`, run: disableSelected })
+    }
+    if (selectedInactiveIds.value.length) {
+      items.push({ label: `启用所选（${selectedInactiveIds.value.length}）`, run: enableSelected })
+    }
+    items.push({ label: `复制 ${selectedCount.value} 个 packageId`, run: copySelectedIds })
+    items.push({ label: '取消选择', run: clearSelection })
+    return items
+  }
   const pid = ctx.packageId
-  return [
-    {
-      label: '复制 packageId',
-      run: async () => {
-        try {
-          await navigator.clipboard.writeText(pid)
-          toast.success(`已复制 ${pid}`)
-        } catch {
-          toast.error('剪贴板不可用')
-        }
-      },
+  const copyItem = {
+    label: '复制 packageId',
+    run: async () => {
+      try {
+        await navigator.clipboard.writeText(pid)
+        toast.success(`已复制 ${pid}`)
+      } catch {
+        toast.error('剪贴板不可用')
+      }
     },
-    { label: '置顶', run: () => moveMod(pid, -modStore.activeIds.indexOf(pid)) },
+  }
+  if (ctx.list === 'inactive') {
+    return [
+      copyItem,
+      { label: '启用（追加到列表末尾）', run: () => modStore.enableMod(pid) },
+      { label: '查看规则', run: () => { ui.sidebarTab = 'rules' } },
+    ]
+  }
+  return [
+    copyItem,
+    { label: '置顶', run: () => moveMod(pid, -modStore.activeIds.length) },
     { label: '上移', run: () => moveMod(pid, -1) },
     { label: '下移', run: () => moveMod(pid, 1) },
     {
       label: modStore.tempIds.includes(pid) ? '取消临时标记' : '设为临时（下次启动移除）',
       run: () => modStore.toggleTemp(pid),
     },
-    { label: '查看规则', run: () => { ui.rulesOpen = true } },
+    ...(interlockOf(pid)
+      ? [{ label: '解除联锁', run: () => modStore.deleteInterlock(interlockOf(pid).id) }]
+      : []),
+    { label: '查看规则', run: () => { ui.sidebarTab = 'rules' } },
   ]
 })
 
-function openCtx(mod, event) {
+function openCtx(mod, event, list = 'active') {
+  if (!isSelected(mod.packageId)) {
+    selectedIds.value = [mod.packageId]
+    selectionAnchor.value = mod.packageId
+  }
   select(mod.packageId)
+  ctx.packageId = mod.packageId
+  ctx.list = list
   const menuWidth = 176
-  const menuHeight = 220
+  const menuHeight = Math.min(56 + ctxItems.value.length * 30, 360)
   ctx.x = Math.min(event.clientX, window.innerWidth - menuWidth - 8)
   ctx.y = Math.min(event.clientY, window.innerHeight - menuHeight - 8)
-  ctx.packageId = mod.packageId
   ctx.visible = true
 }
 
@@ -705,20 +1175,33 @@ function closeCtx() {
 }
 
 function moveMod(pid, offset) {
-  const ids = [...modStore.activeIds]
-  const from = ids.indexOf(pid)
-  const to = Math.min(Math.max(from + offset, 0), ids.length - 1)
-  if (from < 0 || from === to) return
-  ids.splice(to, 0, ids.splice(from, 1)[0])
-  modStore.setMods(modStore.orderedMods(ids), ids)
+  const members = chainForDrag(pid, 'active')
+  const ids = modStore.activeIds
+  const memberSet = new Set(members)
+  const positions = members.map((id) => ids.indexOf(id)).filter((index) => index >= 0)
+  if (!positions.length) return
+  const first = Math.min(...positions)
+  const remaining = ids.filter((id) => !memberSet.has(id))
+  const beforeIndex = ids.slice(0, first).filter((id) => !memberSet.has(id)).length
+  const target = Math.min(Math.max(beforeIndex + offset, 0), remaining.length)
+  const beforeId = target < remaining.length ? remaining[target] : null
+  modStore.moveActiveManyBefore(members, beforeId)
 }
 
 onMounted(() => {
   modStore.loadWorkspace()
   modStore.loadIssues()
   modStore.loadSnapshots()
-  void modStore.loadThumbnails()
+  void modStore.loadInterlocks()
+  void modStore.loadCategories()
   void loadMultiplayerBadges()
+  // 规则页签数据(原规则页迁入) + 深链支持 sidebarTab(教程冲突主题直达)
+  modStore.loadUserRules()
+  modStore.loadCommunityRulesDb()
+  modStore.loadRuleConflicts()
+  void loadRulesDbInfo()
+  const pendingParams = ui.takePendingParams()
+  if (pendingParams?.sidebarTab) ui.sidebarTab = pendingParams.sidebarTab
   void loadLanguagePacks()
   if (ui.selectedModId) {
     selectedId.value = ui.selectedModId
@@ -726,19 +1209,37 @@ onMounted(() => {
   }
   window.addEventListener('click', closeCtx)
   window.addEventListener('blur', closeCtx)
+  window.addEventListener('keydown', onWindowKeydown)
+  window.addEventListener('resize', clampListSplit)
+  // 字体/面板显隐会改变 rem 宽度：用 ResizeObserver 在布局稳定后重新夹取比例，
+  // 否则 150% 缩放 + 18px 字号会把启用列表顶出可视区。
+  void nextTick(() => {
+    clampListSplit()
+    if (typeof ResizeObserver === 'undefined') return
+    splitObserver = new ResizeObserver(() => clampListSplit())
+    if (panesRow.value) splitObserver.observe(panesRow.value)
+    if (inactivePane.value) splitObserver.observe(inactivePane.value)
+  })
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', closeCtx)
   window.removeEventListener('blur', closeCtx)
+  window.removeEventListener('keydown', onWindowKeydown)
+  window.removeEventListener('resize', clampListSplit)
+  if (splitObserver) {
+    splitObserver.disconnect()
+    splitObserver = null
+  }
 })
 
 const filtered = computed(() => {
   const normalized = query.value.trim().toLowerCase()
   let list = modStore.activeMods
   if (sourceFilter.value !== 'all') list = list.filter((mod) => mod.source === sourceFilter.value)
-  if (filter.value === 'error') list = list.filter((mod) => mod.errorCount)
-  else if (filter.value === 'warning') list = list.filter((mod) => mod.warningCount)
+  // 状态筛选与角标/行图标同源(issues);errorCount/warningCount 是历史死字段,仅兜底
+  if (filter.value === 'error') list = list.filter((mod) => hasSeverityIssue(mod, 'error'))
+  else if (filter.value === 'warning') list = list.filter((mod) => hasSeverityIssue(mod, 'warning'))
   if (!normalized) return list
   return list.filter(
     (mod) => mod.packageId.toLowerCase().includes(normalized) || mod.name.toLowerCase().includes(normalized)
@@ -749,6 +1250,10 @@ const inactiveFiltered = computed(() => {
   let list = inactiveSourceFilter.value === 'all'
     ? modStore.inactiveMods
     : modStore.inactiveMods.filter((mod) => mod.source === inactiveSourceFilter.value)
+  if (inactiveSortBy.value === 'mtime') {
+    list = [...list].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0))
+  }
+  if (inactiveDesc.value) list = [...list].reverse()
   const normalized = inactiveQuery.value.trim().toLowerCase()
   if (!normalized) return list
   return list.filter(
@@ -756,15 +1261,119 @@ const inactiveFiltered = computed(() => {
   )
 })
 const filtersOpen = ref(true)
+const inactiveFiltersOpen = ref(true)
+// RimSort 列头语义:🔍 收合搜索框;🕐 按修改时间排序;降序切换作用于当前顺序
+// 搜索框开合状态记忆在 localStorage(与 ui.js 的字体/密度持久化同惯例),默认开
+const searchVisKey = { active: 'rimforge.sorting.search.active', inactive: 'rimforge.sorting.search.inactive' }
+const searchVisiblePref = (key) => {
+  try {
+    return localStorage.getItem(key) !== '0'
+  } catch {
+    return true
+  }
+}
+const activeSearchVisible = ref(searchVisiblePref(searchVisKey.active))
+const inactiveSearchVisible = ref(searchVisiblePref(searchVisKey.inactive))
+function toggleSearchVisible(which) {
+  const target = which === 'active' ? activeSearchVisible : inactiveSearchVisible
+  target.value = !target.value
+  try {
+    localStorage.setItem(searchVisKey[which], target.value ? '1' : '0')
+  } catch {
+    /* ignore */
+  }
+}
+const inactiveSortBy = ref(null)
+const inactiveDesc = ref(false)
 const hasActiveFilter = computed(() => sourceFilter.value !== 'all' || filter.value !== 'all')
+const inactiveHasFilter = computed(() => inactiveSourceFilter.value !== 'all')
+
+// 两列表宽度：flex-grow 比例，拖动分隔条调整；双击恢复 50/50
+const SPLIT_DEFAULT = 0.5
+const MIN_PANE_WIDTH = 300
+function storedListSplit() {
+  try {
+    const value = Number(localStorage.getItem('rimforge.sortSplit'))
+    if (Number.isFinite(value) && value >= 0.28 && value <= 0.72) return value
+  } catch {
+    /* localStorage 不可用时用默认值 */
+  }
+  return SPLIT_DEFAULT
+}
+const listSplit = ref(storedListSplit())
+const inactivePane = ref(null)
+const panesRow = ref(null)
+const sidebarPane = ref(null)
+let splitObserver = null
+
+function splitBounds() {
+  const row = panesRow.value
+  const inactive = inactivePane.value
+  if (!row || !inactive) return null
+  const left = inactive.getBoundingClientRect().left
+  const sidebarWidth = sidebarPane.value
+    ? sidebarPane.value.getBoundingClientRect().width + 4
+    : 0
+  const right = row.getBoundingClientRect().right - sidebarWidth
+  const total = right - left
+  if (total <= 0) return null
+  return { left, right, total }
+}
+
+function clampListSplit() {
+  const bounds = splitBounds()
+  if (!bounds || bounds.total < MIN_PANE_WIDTH * 2) return
+  const minRatio = MIN_PANE_WIDTH / bounds.total
+  const maxRatio = 1 - minRatio
+  listSplit.value = Math.min(maxRatio, Math.max(minRatio, listSplit.value))
+}
+
+function saveListSplit() {
+  try {
+    localStorage.setItem('rimforge.sortSplit', listSplit.value.toFixed(3))
+  } catch {
+    /* ignore */
+  }
+}
+
+function startListSplit(event) {
+  const bounds = splitBounds()
+  if (!bounds) return
+  event.preventDefault()
+  const { right, total } = bounds
+  const minRatio = MIN_PANE_WIDTH / total
+  const maxRatio = 1 - minRatio
+  if (minRatio >= maxRatio) return
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  const onMove = (moveEvent) => {
+    const ratio = (right - moveEvent.clientX) / total
+    listSplit.value = Math.min(maxRatio, Math.max(minRatio, ratio))
+  }
+  const onEnd = () => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onEnd)
+    window.removeEventListener('pointercancel', onEnd)
+    document.body.style.cursor = ''
+    document.body.style.userSelect = ''
+    saveListSplit()
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onEnd)
+  window.addEventListener('pointercancel', onEnd)
+}
+
+watch(
+  () => [ui.sortCols.details, ui.sortCols.inactive, ui.sortCols.sidebar],
+  () => void nextTick(clampListSplit)
+)
+
+function resetListSplit() {
+  listSplit.value = SPLIT_DEFAULT
+  saveListSplit()
+}
 const activeCount = computed(() => modStore.activeIds.length)
 const isEmpty = computed(() => !modStore.activeMods.length && !modStore.inactiveMods.length)
-const dropPosition = computed(() => {
-  if (!dropHint.pid || dropHint.list !== 'active') return null
-  const index = modStore.activeIds.indexOf(dropHint.pid)
-  if (index < 0) return null
-  return dropHint.where === 'after' ? index + 2 : index + 1
-})
 const tempMods = computed(() =>
   modStore.activeMods.filter((mod) => modStore.tempIds.includes(mod.packageId))
 )
@@ -803,6 +1412,12 @@ function severityOf(mod) {
   return ''
 }
 
+// 该模组是否有指定级别的问题(error/warning);错误模组同时出现在两个筛选里,与角标计数口径一致
+function hasSeverityIssue(mod, level) {
+  if (issuesFor(mod.packageId).some((issue) => issue.severity === level)) return true
+  return level === 'error' ? !!mod.errorCount : !!mod.warningCount
+}
+
 function issueTooltip(mod) {
   const issues = issuesFor(mod.packageId)
   const lines = issues.map((issue) => {
@@ -825,116 +1440,425 @@ function select(packageId) {
   void loadPreview(packageId)
 }
 
+// ---- 多选（Shift 连选 / Ctrl 点选） ----
+const selectedSet = computed(() => new Set(selectedIds.value))
+const selectedCount = computed(() => selectedIds.value.length)
+const selectedActiveIds = computed(() => modStore.activeIds.filter((id) => selectedSet.value.has(id)))
+const selectedInactiveIds = computed(() =>
+  modStore.inactiveMods.filter((mod) => selectedSet.value.has(mod.packageId)).map((mod) => mod.packageId)
+)
+
+function isSelected(packageId) {
+  return selectedSet.value.has(packageId)
+}
+
+function visibleIds(list) {
+  const source = list === 'active' ? filtered.value : inactiveFiltered.value
+  return source.map((mod) => mod.packageId)
+}
+
+function onRowSelect(mod, list, event) {
+  const pid = mod.packageId
+  if (selectionScope.value && selectionScope.value !== list) {
+    selectedIds.value = [pid]
+    selectionAnchor.value = pid
+    selectionScope.value = list
+  } else {
+    const result = nextSelection(selectedIds.value, visibleIds(list), pid, selectionAnchor.value, {
+      shift: event.shiftKey,
+      toggle: event.ctrlKey || event.metaKey,
+    })
+    selectedIds.value = result.ids
+    selectionAnchor.value = result.anchor
+    selectionScope.value = result.ids.length ? list : null
+  }
+  select(pid)
+}
+
+function clearSelection() {
+  selectedIds.value = []
+  selectionAnchor.value = null
+  selectionScope.value = null
+}
+
+function currentListForKeys() {
+  if (selectionScope.value) return selectionScope.value
+  if (selectedId.value) {
+    if (modStore.activeIds.includes(selectedId.value)) return 'active'
+    if (modStore.inactiveMods.some((mod) => mod.packageId === selectedId.value)) return 'inactive'
+  }
+  return filtered.value.length ? 'active' : 'inactive'
+}
+
+function isTypingTarget(target) {
+  const tag = target?.tagName
+  return !!target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function scrollToRow(packageId) {
+  document.querySelector(`[data-pid="${CSS.escape(packageId)}"]`)?.scrollIntoView({ block: 'nearest' })
+}
+
+function disableSelected() {
+  const ids = selectedActiveIds.value
+  if (!ids.length) return
+  modStore.disableMods(ids)
+  clearSelection()
+}
+
+async function createInterlockFromSelection() {
+  const ids = selectedActiveIds.value
+  if (ids.length < 2) return
+  const name = `联锁 ${modStore.interlocks.length + 1}`
+  await modStore.createInterlock(name, ids)
+}
+
+function enableSelected() {
+  const ids = selectedInactiveIds.value
+  if (!ids.length) return
+  modStore.enableMods(ids)
+  clearSelection()
+}
+
+async function copySelectedIds() {
+  const text = selectedIds.value.join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(`已复制 ${selectedIds.value.length} 个 packageId`)
+  } catch {
+    toast.error('剪贴板不可用')
+  }
+}
+
+function onWindowKeydown(event) {
+  if (event.key === 'Escape' && previewZoomOpen.value) {
+    previewZoomOpen.value = false
+    return
+  }
+  if (event.key === 'Escape' && selectedIds.value.length) {
+    clearSelection()
+    return
+  }
+  if (isTypingTarget(event.target)) return
+  // 回车:把选中模组在启用/停用之间切换(与横幅「停用/启用所选」同语义;无选中不拦截,聚焦按钮的默认回车不受影响)
+  if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (selectionScope.value === 'active' && selectedActiveIds.value.length) {
+      event.preventDefault()
+      disableSelected()
+      return
+    }
+    if (selectionScope.value === 'inactive' && selectedInactiveIds.value.length) {
+      event.preventDefault()
+      enableSelected()
+      return
+    }
+    if (event.target === document.body) {
+      toast.info('先点击选中模组，再按回车切换启用/停用')
+    }
+  }
+  const withMod = event.ctrlKey || event.metaKey
+  const list = currentListForKeys()
+  const ids = visibleIds(list)
+  if (!ids.length) return
+  if (withMod && event.key.toLowerCase() === 'a') {
+    event.preventDefault()
+    const result = selectAll(ids)
+    selectedIds.value = result.ids
+    selectionAnchor.value = result.anchor
+    selectionScope.value = list
+    if (result.anchor) select(result.anchor)
+    return
+  }
+  if (withMod && event.key.toLowerCase() === 'i') {
+    event.preventDefault()
+    const result = invertSelection(selectedIds.value, ids)
+    selectedIds.value = result.ids
+    selectionAnchor.value = result.anchor
+    selectionScope.value = result.ids.length ? list : null
+    if (result.anchor) select(result.anchor)
+    return
+  }
+  if (!withMod && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    event.preventDefault()
+    const result = stepSelection(
+      ids,
+      selectedId.value || selectionAnchor.value,
+      event.key === 'ArrowDown' ? 1 : -1,
+      { extend: event.shiftKey, anchorId: selectionAnchor.value, current: selectedIds.value }
+    )
+    if (!result) return
+    selectedIds.value = result.ids
+    selectionAnchor.value = result.anchor
+    selectionScope.value = result.ids.length ? list : null
+    select(result.focus)
+    scrollToRow(result.focus)
+  }
+}
+
+watch(
+  [() => modStore.activeIds, () => modStore.inactiveMods],
+  () => {
+    const alive = new Set([
+      ...modStore.activeIds,
+      ...modStore.inactiveMods.map((mod) => mod.packageId),
+    ])
+    const next = selectedIds.value.filter((id) => alive.has(id))
+    if (next.length !== selectedIds.value.length) selectedIds.value = next
+    if (selectionAnchor.value && !alive.has(selectionAnchor.value)) selectionAnchor.value = null
+    if (!selectedIds.value.length) {
+      selectionAnchor.value = null
+      selectionScope.value = null
+    }
+  }
+)
+
 // ---- 详情面板 ----
+// ---- 规则页签(原规则页并入;RimSort 规则随模组走 + RimCrow 编辑器能力) ----
+const rulesDbInfo = ref(null)
+const rulesDbSummary = computed(() => {
+  const info = rulesDbInfo.value
+  if (!info) return '社区规则库状态读取中…'
+  if (!info.installed) return '社区规则库未安装'
+  const updated = info.updated_at ? new Date(info.updated_at * 1000).toLocaleDateString() : '—'
+  return info.entry_count + ' 条规则 · ' + (info.stale ? '已过期' : '新鲜') + ' · 更新于 ' + updated
+})
+async function loadRulesDbInfo() {
+  rulesDbInfo.value = await modStore.rulesDbStatus()
+}
+async function updateRulesDb() {
+  const res = await modStore.rulesDbUpdate()
+  if (res?.ok) {
+    await loadRulesDbInfo()
+    await modStore.loadCommunityRulesDb()
+  }
+}
+const ruleConflicts = computed(() => modStore.ruleConflicts || [])
+const ruleForm = reactive({ type: 'loadAfter', target: '', comment: '' })
+const modRules = computed(() => {
+  const mod = selectedMod.value
+  if (!mod) return []
+  const list = []
+  for (const target of mod.loadAfter || []) list.push({ type: 'loadAfter', owner: mod.packageId, target, origin: 'mod' })
+  for (const target of mod.loadBefore || []) list.push({ type: 'loadBefore', owner: mod.packageId, target, origin: 'mod' })
+  for (const target of mod.incompatibleWith || []) list.push({ type: 'incompatibleWith', owner: mod.packageId, target, origin: 'mod' })
+  for (const target of mod.dependencies || []) {
+    if (!(mod.loadAfter || []).includes(target)) list.push({ type: 'depends', owner: mod.packageId, target, origin: 'mod' })
+  }
+  for (const rule of modStore.userRules || []) {
+    if (rule.owner === mod.packageId) {
+      list.push({ type: rule.type, owner: rule.owner, target: rule.target, origin: 'user', reason: rule.reason, comment: rule.comment })
+    } else if (rule.target === mod.packageId) {
+      list.push({ type: rule.type + '⁻¹', owner: rule.target, target: rule.owner, origin: 'user', reason: rule.reason, comment: rule.comment })
+    }
+  }
+  for (const rule of modStore.communityRules || []) {
+    if (rule.owner === mod.packageId) list.push({ type: rule.type, owner: rule.owner, target: rule.target, origin: 'community', comment: rule.comment })
+  }
+  return list
+})
+async function addModRule() {
+  if (!selectedMod.value) return
+  if (!ruleForm.target.trim()) {
+    toast.warning('目标模组不能为空')
+    return
+  }
+  const res = await modStore.addUserRule(selectedMod.value.packageId, ruleForm.type, ruleForm.target, ruleForm.comment)
+  if (res?.ok) {
+    ruleForm.target = ''
+    ruleForm.comment = ''
+  }
+}
+function ruleTypeClass(type) {
+  return {
+    loadAfter: 'bg-accent-cool/15 text-accent-cool',
+    loadBefore: 'bg-accent-primary/15 text-accent-primary',
+    incompatibleWith: 'bg-accent-danger/15 text-accent-danger',
+    depends: 'bg-bg-active text-text-dim',
+  }[type] || 'bg-bg-active text-text-dim'
+}
+function ruleOriginTitle(origin) {
+  return { mod: '模组自带(About.xml / 依赖声明)', user: '用户规则(data/user_rules.json,可删)', community: '社区规则库' }[origin] || origin
+}
+
 const selectedMod = computed(() => {
   const pool = [...modStore.activeMods, ...modStore.inactiveMods]
   return pool.find((mod) => mod.packageId === selectedId.value) || null
 })
 const selectedPreview = ref('')
+const previewLoading = ref(false)
+const previewNote = ref('')
+const previewZoomOpen = ref(false)
+let previewRequest = 0
 const selectedUserData = ref({})
 const userDataNote = computed(() => selectedUserData.value.note || '')
+const descriptionOpen = ref(false)
+const selectedDescription = computed(() => plainDescription(selectedMod.value?.description))
+function plainDescription(value) {
+  return String(value || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .trim()
+}
+const selectedCategory = computed(() =>
+  selectedMod.value ? modStore.categories[selectedMod.value.packageId] : null
+)
+const selectedIssues = computed(() => {
+  const pid = selectedMod.value?.packageId
+  if (!pid) return []
+  return modStore.issues.filter((issue) => (issue.mods || []).includes(pid))
+})
+const selectedDependencies = computed(() => selectedMod.value?.dependencies || [])
+const dependencyPreview = computed(() =>
+  selectedDependencies.value.slice(0, 10).map((pid) => ({
+    pid,
+    name: modStore.modNameMap[pid] || pid,
+    status: depStatus(pid),
+  }))
+)
+const loadAfterPreview = computed(() => (selectedMod.value?.loadAfter || []).slice(0, 6))
+const loadBeforePreview = computed(() => (selectedMod.value?.loadBefore || []).slice(0, 6))
+const incompatiblePreview = computed(() => (selectedMod.value?.incompatibleWith || []).slice(0, 6))
+
+function depStatus(packageId) {
+  if (modStore.activeIds.includes(packageId)) return 'active'
+  if (modStore.inactiveMods.some((mod) => mod.packageId === packageId)) return 'inactive'
+  return 'missing'
+}
+
+function dependencyLabel(packageId) {
+  return modStore.modNameMap[packageId] || packageId
+}
+
+function selectDependency(packageId) {
+  const known = modStore.activeIds.includes(packageId)
+    || modStore.inactiveMods.some((mod) => mod.packageId === packageId)
+  if (!known) {
+    toast.info(`依赖 ${packageId} 未安装`)
+    return
+  }
+  select(packageId)
+  scrollToRow(packageId)
+}
+
+function formatSize(bytes) {
+  const value = Number(bytes) || 0
+  if (!value) return '—'
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.round(value / 1024)} KB`
+}
+
+function formatDate(seconds) {
+  if (!seconds) return '—'
+  const date = new Date(Number(seconds) * 1000)
+  return Number.isNaN(date.getTime()) ? '—' : date.toISOString().slice(0, 10)
+}
+
+function workshopUrlOf(mod) {
+  return mod?.workshopId
+    ? `https://steamcommunity.com/sharedfiles/filedetails/?id=${mod.workshopId}`
+    : ''
+}
+
 async function loadPreview(packageId) {
-  selectedPreview.value = modStore.thumbnails[packageId] || ''
-  if (!selectedPreview.value) {
-    const res = await modStore.getModPreview(packageId)
-    detailAlternatives.value = res?.alternatives || []
-    if (res?.url) selectedPreview.value = res.url
-    else if (res?.data_url) selectedPreview.value = res.data_url
-  }
-  selectedUserData.value = (await modStore.getUserData(packageId)) || {}
+  // 详情面板必须用原图：96px 列表缩略图拉到 280px 宽会明显发虚。
+  const request = ++previewRequest
+  selectedPreview.value = ''
+  previewLoading.value = true
+  previewNote.value = ''
+  previewZoomOpen.value = false
+
+  const res = await modStore.getModPreview(packageId)
+  if (request !== previewRequest) return
+  const url = res?.ok ? (res.data_url || '') : ''
+  selectedPreview.value = url
+  previewLoading.value = false
+  previewNote.value = url ? '' : (res?.note || '无预览图')
+  detailAlternatives.value = res?.alternatives || []
+
+  const userData = await modStore.getUserData(packageId)
+  if (request !== previewRequest) return
+  selectedUserData.value = userData || {}
+  descriptionOpen.value = false
 }
 
-function startDrag(packageId, from, event) {
-  dragPid.value = packageId
-  dragFrom.value = from
-  dropHint.pid = null
-  dropHint.list = null
-  if (event.dataTransfer) {
-    event.dataTransfer.effectAllowed = 'move'
-    // WebView2 需要真实数据项才会稳定产生拖动影像。
-    event.dataTransfer.setData('text/plain', packageId)
-    const row = event.currentTarget
-    if (row?.getBoundingClientRect) {
-      event.dataTransfer.setDragImage(row, 24, row.offsetHeight / 2)
-    }
-  }
+function openPreviewZoom() {
+  if (selectedPreview.value) previewZoomOpen.value = true
 }
 
+function onPreviewError() {
+  previewLoading.value = false
+  selectedPreview.value = ''
+  previewNote.value = '预览图加载失败'
+}
+
+// ---- VirtualDragList 拖拽对账层(移植自 RimCrow VDL) ----
+// VDL 只负责虚拟化 + 拖拽管线(会话/预览/指示线/自动滚动);落点写回仍走
+// 既有 store 语义(applyDrop → moveActiveManyBefore / enableMods / ...)。
+// visualIndex = 指针所在半行位置 → 锚点行取「before」;列表末尾 → 「after」追加。
+function vdlDragStart(list, event) {
+  const pid = event.item?.packageId
+  if (!pid) return
+  dragPid.value = pid
+  dragFrom.value = list
+  dragPids.value = chainForDrag(pid, list)
+}
+
+function vdlDrop(list, event) {
+  if (!dragPid.value) return
+  const view = list === 'active' ? filtered.value : inactiveFiltered.value
+  const anchorPid = event.visualIndex < view.length ? view[event.visualIndex]?.packageId : null
+  applyDrop(list, anchorPid, anchorPid ? 'before' : 'after')
+  endDrag()
+}
+
+// 拖拽会话收尾(VDL dragend / drop 后调用):不清会拖拽行一直保持 opacity-40,
+// 且下次拖放会带着上次的 chain 一起移动。
 function endDrag() {
   dragPid.value = null
   dragFrom.value = null
-  dropHint.pid = null
-  dropHint.list = null
+  dragPids.value = []
 }
 
-function autoScrollRow(row, clientY) {
-  const container = row?.parentElement
-  if (!container || container.scrollHeight <= container.clientHeight) return
-  const rect = container.getBoundingClientRect()
-  const edge = 36
-  if (clientY < rect.top + edge) container.scrollTop -= 16
-  else if (clientY > rect.bottom - edge) container.scrollTop += 16
-}
-
-function onRowDragOver(packageId, list, event) {
-  if (!dragPid.value) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  autoScrollRow(event.currentTarget, event.clientY)
-  if (dragPid.value === packageId) {
-    dropHint.pid = null
-    dropHint.list = null
-    return
+function dragMetaFor(list) {
+  return (item) => {
+    const chain = chainForDrag(item.packageId, list)
+    return { dragCount: chain.length, dragLabel: aliasOf(item) }
   }
-  const rect = event.currentTarget.getBoundingClientRect()
-  dropHint.pid = packageId
-  dropHint.list = list
-  dropHint.where = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
 }
-
-function onSectionDragOver(event) {
-  if (!dragPid.value) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-}
+const activeDragMeta = dragMetaFor('active')
+const inactiveDragMeta = dragMetaFor('inactive')
 
 function beforeIdFor(list, targetPid, where) {
   const ids = list === 'active'
     ? modStore.activeIds
     : modStore.inactiveMods.map((mod) => mod.packageId)
-  const index = ids.indexOf(targetPid)
+  const moving = new Set(dragPids.value)
+  let index = ids.indexOf(targetPid)
   if (index < 0) return null
-  return where === 'after' ? (ids[index + 1] ?? null) : targetPid
+  if (where === 'after') index += 1
+  while (index < ids.length && moving.has(ids[index])) index += 1
+  return index < ids.length ? ids[index] : null
 }
 
 function applyDrop(list, targetPid, where) {
   const pid = dragPid.value
   const from = dragFrom.value
   if (!pid) return
+  const pids = dragPids.value.length ? dragPids.value : [pid]
   if (list === 'active') {
     const beforeId = targetPid ? beforeIdFor('active', targetPid, where) : null
-    if (from === 'active') modStore.moveActiveBefore(pid, beforeId)
-    else modStore.enableModAt(pid, beforeId)
+    if (from === 'active') modStore.moveActiveManyBefore(pids, beforeId)
+    else modStore.enableMods(pids, beforeId)
     return
   }
-  if (from === 'active') modStore.disableMod(pid, targetPid ? beforeIdFor('inactive', targetPid, where) : null)
-  else modStore.reorderInactive(pid, targetPid ? beforeIdFor('inactive', targetPid, where) : null)
-}
-
-function onRowDrop(packageId, list, event) {
-  if (!dragPid.value) return
-  event.preventDefault()
-  event.stopPropagation()
-  const where = dropHint.where
-  applyDrop(list, packageId, where)
-  endDrag()
-}
-
-function onSectionDrop(list, event) {
-  if (!dragPid.value) return
-  event.preventDefault()
-  applyDrop(list, null, 'after')
-  endDrag()
+  const beforeId = targetPid ? beforeIdFor('inactive', targetPid, where) : null
+  if (from === 'active') modStore.disableMods(pids, beforeId)
+  else modStore.reorderInactiveManyBefore(pids, beforeId)
 }
 
 async function onAutoSort() {

@@ -3,7 +3,7 @@
 ; Requires ..\dist\RimForge.exe (PyInstaller onefile build).
 
 #define MyAppName "RimForge"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.5.0"
 #define MyAppPublisher "RimForge"
 #define MyAppExeName "RimForge.exe"
 #define MyAppId "{{8E4C1E7A-5D3B-4C2A-9F61-7B2D4A6C1E90}"
@@ -48,6 +48,13 @@ Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+; rimforge:// 协议(SJMCL deeplink 协作语义):浏览器/外部工具一键唤起导入分享码
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\rimforge"; ValueType: string; ValueData: "URL:RimForge Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\rimforge"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\rimforge\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExeName},0"
+Root: HKCU; Subkey: "Software\Classes\rimforge\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

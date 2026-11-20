@@ -153,12 +153,6 @@ label:has(input[type="checkbox"]) {
   background: color-mix(in srgb, var(--color-accent-primary) 30%, transparent);
 }
 
-/* 长列表行渲染优化：滚动到视口附近才绘制，几百行也不卡。 */
-.row-cv {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 34px;
-}
-
 /* 拖动插入线（对应 RimSort 的 InternalMove drop indicator）：
    指针在目标行上半部分时画在行顶部，下半部分画在行底部。 */
 .drop-before {
@@ -166,6 +160,87 @@ label:has(input[type="checkbox"]) {
 }
 .drop-after {
   box-shadow: inset 0 -2px 0 0 var(--color-accent-primary);
+}
+
+/* 长按拖拽反馈环:移植自 RimCrow style.css (MIT),颜色走 RimForge 语义令牌。 */
+.long-press-feedback {
+  --long-press-duration: 650ms;
+  --long-press-angle: 0deg;
+  position: fixed;
+  z-index: 99999;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.88);
+  filter:
+    drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92))
+    drop-shadow(0 0 2px rgba(255, 255, 255, 0.86));
+}
+
+.long-press-feedback__ring {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: conic-gradient(
+    var(--color-accent-primary) 0deg var(--long-press-angle),
+    transparent var(--long-press-angle) 360deg
+  );
+  mask: radial-gradient(circle at center, transparent 58%, #000 62%);
+  -webkit-mask: radial-gradient(circle at center, transparent 58%, #000 62%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 1px 5px rgba(0, 0, 0, 0.82);
+}
+
+.long-press-feedback.is-pressing {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.long-press-feedback.is-pressing .long-press-feedback__ring {
+  animation: long-press-fill var(--long-press-duration) linear forwards;
+}
+
+.long-press-feedback.is-cancel {
+  opacity: 0;
+  transform: scale(0.68);
+  transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+
+.long-press-feedback.is-complete {
+  opacity: 0;
+  transform: scale(1.55);
+  transition: opacity 260ms ease-out, transform 260ms cubic-bezier(0.2, 1.35, 0.3, 1);
+}
+
+.long-press-feedback.is-complete .long-press-feedback__ring {
+  --long-press-angle: 360deg;
+  background: conic-gradient(var(--color-accent-primary), var(--color-accent-primary));
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.34),
+    0 1px 6px rgba(0, 0, 0, 0.86);
+}
+
+@property --long-press-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes long-press-fill {
+  from {
+    --long-press-angle: 0deg;
+  }
+  to {
+    --long-press-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .long-press-feedback {
+    display: none;
+  }
 }
 
 /* 未保存更改：保存按钮呼吸脉冲（RimSort 的保存闪烁的克制版） */
@@ -198,6 +273,24 @@ label:has(input[type="checkbox"]) {
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+/* 横向筛选条:可以左右滑,但不额外占一行滚动条高度(两条列表头才能对齐) */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+/* 排序页整行横向滚动：滚动条要看得出来，否则用户不知道右边还有一栏 */
+.h-scroll::-webkit-scrollbar {
+  height: 10px;
+}
+.h-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-accent-primary);
+  border-radius: 5px;
+}
+.h-scroll::-webkit-scrollbar-track {
+  background: var(--color-bg-inset);
 }
 
 /* ============================================================

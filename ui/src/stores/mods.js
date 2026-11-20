@@ -15,10 +15,14 @@ export const useModStore = defineStore('mods', {
     sortWarnings: [],
     plans: [], // 待确认 AI 草稿(kind=sort),横幅与工作台 AI 卡共用
     snapshots: [],
+    saves: [],
+    savesPath: '',
     logFiles: [],
     logBlocks: [],
     errorSummary: {},
     meta: {},
+    externalChanges: [],
+    bisect: null,
     mcp: {},
     mcpKeys: [],
     settings: {},
@@ -27,15 +31,19 @@ export const useModStore = defineStore('mods', {
     activeInstanceId: null,
     tempIds: [],
     groups: [],
+    interlocks: [],
+    categories: {},
+    categoryLabels: {},
     workshopItems: [],
     collections: [],
     audit: [],
     undoStack: [],
     workspaceSummary: null,
-    thumbnails: {},
     communityRules: [],
     ruleConflicts: [],
     userData: {},
+    // 译名库(个人覆盖层 + mod_names 第六库合并结果):packageId → 中文名
+    nameDb: {},
     versionReport: null,
     appLog: { lines: [], path: '' },
     pendingSortConflict: null,
@@ -106,10 +114,11 @@ export const useModStore = defineStore('mods', {
       const inactive = await call('get_inactive_mods')
       if (inactive?.items) this.inactiveMods = inactive.items
       const meta = await call('get_meta')
-      if (meta) this.meta = meta
+      if (meta?.mode) this.meta = meta
       if (this.meta?.temp_ids) this.tempIds = this.meta.temp_ids
       await this.loadGroups()
       if (this.meta?.scan_state === 'scanning') this.watchScan()
+      await this.loadNameDb()
     },
     watchScan() {
       if (scanTimer) return
@@ -138,8 +147,57 @@ export const useModStore = defineStore('mods', {
     },
     async loadMeta() {
       const meta = await call('get_meta')
-      if (meta) this.meta = meta
+      // 只接受带 mode 的完整 meta,避免竞态期的 {ok:false} 覆盖掉真值
+      if (meta?.mode) this.meta = meta
       return meta
+    },
+    async pollWatch() {
+      const res = await call('watch_state')
+      if (res?.changes?.length) {
+        this.externalChanges = [...new Set([...this.externalChanges, ...res.changes])]
+      }
+      return res
+    },
+    clearExternalChanges() {
+      this.externalChanges = []
+    },
+    async bisectStart() {
+      const res = await call('bisect_start')
+      if (res?.ok) {
+        this.bisect = res
+        await this.loadWorkspace()
+        toast.success(`二分开始：本轮停用 ${res.disabled.length} 个候选模组`)
+      } else if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async bisectStep(stillBroken) {
+      const res = await call('bisect_step', stillBroken)
+      if (res?.found) {
+        this.bisect = res
+        await this.loadWorkspace()
+        toast.warning(`找到嫌疑模组：${res.found}（原列表已恢复）`)
+      } else if (res?.ok) {
+        this.bisect = res
+        await this.loadWorkspace()
+      } else if (res?.error) {
+        toast.error(res.error.message)
+        this.bisect = null
+        await this.loadWorkspace()
+      }
+      return res
+    },
+    async bisectCancel() {
+      const res = await call('bisect_cancel')
+      this.bisect = null
+      await this.loadWorkspace()
+      toast.info('二分已取消，原列表已恢复')
+      return res
+    },
+    async bisectStatus() {
+      const res = await call('bisect_status')
+      if (res?.active) this.bisect = res
+      else this.bisect = null
+      return res
     },
     async getModPreview(packageId) {
       return call('get_mod_preview', packageId)
@@ -217,28 +275,63 @@ export const useModStore = defineStore('mods', {
       this.setMods(this.orderedMods(ids), ids)
       toast.success(`「${mod.name}」已启用，位置 #${ids.indexOf(packageId) + 1}`)
     },
-    // 列表内拖动：把 packageId 移到 beforeId 之前；beforeId 为空表示移到末尾。
-    moveActiveBefore(packageId, beforeId) {
-      const from = this.activeIds.indexOf(packageId)
-      if (from < 0) return
+    // 批量停用：一次 setMods 只留一条撤销记录；beforeId 给定时插到该行之前。
+    disableMods(packageIds, beforeId = null) {
+      const wanted = new Set(packageIds)
+      const removedMods = this.activeMods.filter((mod) => wanted.has(mod.packageId))
+      if (!removedMods.length) return 0
+      const ids = this.activeIds.filter((id) => !wanted.has(id))
+      this.setMods(this.orderedMods(ids), ids)
+      const list = this.inactiveMods.filter((mod) => !wanted.has(mod.packageId))
+      const index = beforeId ? list.findIndex((mod) => mod.packageId === beforeId) : -1
+      if (index >= 0) list.splice(index, 0, ...removedMods)
+      else list.push(...removedMods)
+      this.inactiveMods = list
+      toast.success(`已停用 ${removedMods.length} 个模组，保存后生效`)
+      return removedMods.length
+    },
+    // 批量启用：beforeId 给定时插到该行之前，否则追加到末尾。
+    enableMods(packageIds, beforeId = null) {
+      const wanted = new Set(packageIds)
+      const mods = this.inactiveMods.filter((mod) => wanted.has(mod.packageId))
+      if (!mods.length) return 0
       const ids = [...this.activeIds]
-      ids.splice(from, 1)
       const index = beforeId ? ids.indexOf(beforeId) : -1
-      if (index >= 0) ids.splice(index, 0, packageId)
-      else ids.push(packageId)
+      if (index >= 0) ids.splice(index, 0, ...mods.map((mod) => mod.packageId))
+      else ids.push(...mods.map((mod) => mod.packageId))
+      this.setMods(this.orderedMods(ids), ids)
+      this.inactiveMods = this.inactiveMods.filter((mod) => !wanted.has(mod.packageId))
+      toast.success(`已启用 ${mods.length} 个模组，位置 #${index >= 0 ? index + 1 : ids.length - mods.length + 1}`)
+      return mods.length
+    },
+    // 列表内拖动：整组移到 beforeId 之前；beforeId 为空表示移到末尾。
+    moveActiveManyBefore(packageIds, beforeId) {
+      const wanted = new Set(packageIds)
+      const moving = this.activeIds.filter((id) => wanted.has(id))
+      if (!moving.length) return
+      const ids = this.activeIds.filter((id) => !wanted.has(id))
+      const index = beforeId ? ids.indexOf(beforeId) : -1
+      if (index >= 0) ids.splice(index, 0, ...moving)
+      else ids.push(...moving)
       if (ids.join('|') === this.activeIds.join('|')) return
       this.setMods(this.orderedMods(ids), ids)
     },
+    moveActiveBefore(packageId, beforeId) {
+      this.moveActiveManyBefore([packageId], beforeId)
+    },
     // 停用列表只影响显示顺序，不写入 ModsConfig。
-    reorderInactive(packageId, beforeId) {
-      const from = this.inactiveMods.findIndex((item) => item.packageId === packageId)
-      if (from < 0) return
-      const list = [...this.inactiveMods]
-      const [item] = list.splice(from, 1)
+    reorderInactiveManyBefore(packageIds, beforeId) {
+      const wanted = new Set(packageIds)
+      const moving = this.inactiveMods.filter((mod) => wanted.has(mod.packageId))
+      if (!moving.length) return
+      const list = this.inactiveMods.filter((mod) => !wanted.has(mod.packageId))
       const index = beforeId ? list.findIndex((mod) => mod.packageId === beforeId) : -1
-      if (index >= 0) list.splice(index, 0, item)
-      else list.push(item)
+      if (index >= 0) list.splice(index, 0, ...moving)
+      else list.push(...moving)
       this.inactiveMods = list
+    },
+    reorderInactive(packageId, beforeId) {
+      this.reorderInactiveManyBefore([packageId], beforeId)
     },
     async autoSort() {
       const res = await call('auto_sort')
@@ -288,6 +381,25 @@ export const useModStore = defineStore('mods', {
     async loadSnapshots() {
       const res = await call('list_snapshots')
       if (res?.items) this.snapshots = res.items
+    },
+    async loadSaves() {
+      const res = await call('list_saves')
+      if (res?.items) this.saves = res.items
+      if (res?.path) this.savesPath = res.path
+      return res
+    },
+    async getSaveDetails(path) {
+      return call('save_details', path)
+    },
+    async applySaveOrder(path) {
+      const res = await call('apply_save_order', path)
+      if (res?.ok) {
+        await this.loadWorkspace()
+        toast.success(`已按存档恢复 ${res.applied} 项，保存后生效`)
+      } else if (res?.error) {
+        toast.error(res.error.message)
+      }
+      return res
     },
     async loadLogs() {
       const files = await call('get_log_files')
@@ -351,6 +463,18 @@ export const useModStore = defineStore('mods', {
       const res = await call('mcp_get_audit')
       if (res?.items) this.audit = res.items
       return res
+    },
+    // 译名查询:一次性把已装模组的中文名拉进内存;库未加载时静默为空
+    async loadNameDb() {
+      const ids = [...new Set([...this.activeMods, ...this.inactiveMods].map((mod) => mod.packageId))]
+      if (!ids.length) return
+      const res = await call('mod_names_for', ids)
+      if (res?.ok) this.nameDb = res.names || {}
+      return res
+    },
+    // 显示名统一出口:用户别名 > 译名库 > 原名(排序页/模组页共用)
+    displayOf(mod) {
+      return this.userData?.[mod.packageId]?.alias?.trim() || this.nameDb[mod.packageId] || mod.name
     },
     async loadSettings() {
       const res = await call('get_settings')
@@ -457,6 +581,38 @@ export const useModStore = defineStore('mods', {
         this.groups = this.groups.filter((group) => group.id !== id)
         toast.success('分组已删除')
       } else toast.error(res?.error?.message || '删除分组失败')
+      return res
+    },
+    // ---- 联锁（整组移动） ----
+    async loadInterlocks() {
+      const res = await call('list_interlocks')
+      if (res?.items) this.interlocks = res.items
+      return res
+    },
+    async loadCategories() {
+      const res = await call('mod_categories')
+      if (res?.items) {
+        const map = {}
+        for (const item of res.items) map[item.package_id] = item
+        this.categories = map
+      }
+      if (res?.categories) this.categoryLabels = res.categories
+      return res
+    },
+    async createInterlock(name, chain) {
+      const res = await call('create_interlock', name, [...chain])
+      if (res?.ok) {
+        this.interlocks = [...this.interlocks, res.interlock]
+        toast.success(`已创建联锁「${res.interlock.name}」（${res.interlock.count} 项）`)
+      } else toast.error(res?.error?.message || '创建联锁失败')
+      return res
+    },
+    async deleteInterlock(id) {
+      const res = await call('delete_interlock', id)
+      if (res?.ok) {
+        this.interlocks = this.interlocks.filter((item) => item.id !== id)
+        toast.success('联锁已解除')
+      } else toast.error(res?.error?.message || '解除联锁失败')
       return res
     },
     async applyGroup(id) {
@@ -635,6 +791,9 @@ export const useModStore = defineStore('mods', {
       return call('save_search_ignore', entries)
     },
 
+    async pollDeeplink() {
+      return call('take_deeplink')
+    },
     async residueList() {
       return call('residue_list')
     },
@@ -653,11 +812,6 @@ export const useModStore = defineStore('mods', {
     async loadWorkspaceSummary() {
       const res = await call('get_workspace_summary')
       if (res) this.workspaceSummary = res
-      return res
-    },
-    async loadThumbnails() {
-      const res = await call('get_mod_thumbnails')
-      if (res?.items) this.thumbnails = res.items
       return res
     },
     async rulesDbStatus() {

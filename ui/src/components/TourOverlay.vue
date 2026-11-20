@@ -27,6 +27,11 @@
             @click="chooseOrigin(option.value)"
           >{{ option.label }}</button>
         </div>
+        <button
+          type="button"
+          class="mt-2 text-[0.65rem] text-white/70 underline hover:text-white"
+          @click="skip"
+        >跳过引导（以后可在引导页重播）</button>
       </template>
       <template v-else>
         <p class="text-sm leading-5">{{ current.text }}</p>

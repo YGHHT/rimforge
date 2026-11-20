@@ -6,45 +6,11 @@
       <button class="ml-auto flex items-center gap-1 rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="analyze"><AppIcon name="search" :size="12" />分析</button>
     </div>
 
-    <!-- 外部 DB 数据源管理(J 批;与更新页数据库页签同源 editable=true 视角) -->
-    <div class="rounded-md border border-border-base bg-bg-surface">
-      <div class="border-b border-border-base px-3 py-2">
-        <span class="text-xs font-bold">外部 DB 数据源</span>
-        <span class="ml-2 text-[0.6rem] text-text-subtle">拉取规则库/DB 数据文件;「应用」只存配置不下载,「立即更新」按已应用配置触发</span>
-      </div>
-      <div class="divide-y divide-border-base">
-        <div v-for="row in dbRows" :key="row.name" class="px-3 py-2.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-xs font-bold">{{ row.label }}</span>
-            <span class="rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem]">{{ row.installed ? `已加载 ${row.entry_count} 条` : '未加载' }}</span>
-            <select v-model="row.mode" class="ml-auto rounded border border-border-base bg-bg-inset px-2 py-1 text-[0.65rem]" @change="row.dirty = true">
-              <option value="url">URL 直链</option>
-              <option value="github">GitHub 仓库</option>
-              <option value="local">本地 zip 文件</option>
-              <option value="none">none(停用,视为不存在)</option>
-            </select>
-          </div>
-          <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <template v-if="row.mode === 'url'">
-              <input v-model="row.url" placeholder="zip 直链" class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem]" @input="row.dirty = true" />
-            </template>
-            <template v-else-if="row.mode === 'github'">
-              <input v-model="row.repo" placeholder="owner/repo,如 RimSort/Use-This-Instead-Database" class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem]" @input="row.dirty = true" />
-            </template>
-            <template v-else-if="row.mode === 'local'">
-              <input v-model="row.local" placeholder="本地 zip 完整路径" class="min-w-0 flex-1 rounded border border-border-base bg-bg-inset px-2 py-1 font-mono text-[0.65rem]" @input="row.dirty = true" />
-            </template>
-            <button type="button" class="flex items-center gap-1 rounded bg-accent-primary px-2.5 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary/90 disabled:opacity-40" :disabled="!row.dirty" title="只保存配置,不下载" @click="applySource(row)"><AppIcon name="check" :size="11" />应用</button>
-            <button
-              type="button"
-              class="flex items-center gap-1 rounded bg-bg-active px-2.5 py-1 text-[0.65rem] font-bold hover:opacity-80"
-              :disabled="row.mode === 'none' || row.dirty"
-              :title="row.dirty ? '先应用配置' : (row.mode === 'none' ? '已停用' : '按已应用配置触发下载/重载')"
-              @click="updateSource(row)"
-            ><AppIcon name="download" :size="11" />立即更新</button>
-          </div>
-        </div>
-      </div>
+    <!-- 来源配置已迁至 设置 → 数据库(RimSort 设置对话框同构);此处保留去向指引 -->
+    <div class="rounded-md border border-border-base bg-bg-surface px-3 py-2 text-[0.65rem] text-text-subtle">
+      数据库来源配置已移至
+      <button type="button" class="font-bold text-accent-cool underline" @click="goDbSettings">设置 → 数据库</button>
+      （无 / GitHub / 网址 / 本地文件 四来源，「应用」与「立即更新」分离）；本页保留缺失依赖与来源建议。
     </div>
 
     <div class="rounded-md border border-border-base bg-bg-surface">
@@ -144,7 +110,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { call } from '../lib/bridge'
@@ -152,52 +118,9 @@ import { toast } from '../lib/toast'
 import { useConfirmStore } from '../stores/confirm'
 import AppIcon from '../components/AppIcon.vue'
 
-// ---- 外部 DB 数据源管理(§7:应用≠立即更新;none=库视为不存在,本地数据保留) ----
-const DB_LABELS = {
-  workshop_db: '工坊数据库',
-  use_this_instead: '替代推荐(Use This Instead)',
-  no_version_warning: '无版本警告',
-  rimworld_versions: 'RimWorld 版本库',
-}
-const dbRows = ref([])
-
-async function loadDbSources() {
-  const [sourcesRes, statusRes] = await Promise.all([call('external_db_sources'), modStore.externalDbsStatus()])
-  const statusMap = {}
-  for (const item of statusRes?.items || []) statusMap[item.name] = item
-  dbRows.value = (sourcesRes?.items || [])
-    .filter((item) => item.name !== 'community_rules')
-    .map((item) => {
-      const status = statusMap[item.name] || {}
-      return reactive({
-        name: item.name,
-        label: DB_LABELS[item.name] || item.name,
-        mode: item.mode || 'url',
-        url: item.url || '',
-        repo: item.repo || '',
-        local: item.local || '',
-        dirty: false,
-        installed: !!status.installed,
-        entry_count: status.entry_count ?? 0,
-      })
-    })
-}
-
-async function applySource(row) {
-  const res = await call('external_db_configure', row.name, row.mode, row.url, row.repo, row.local)
-  if (res?.ok) {
-    row.dirty = false
-    toast.success(`${row.label} 来源已应用(${row.mode});「立即更新」才会下载`)
-    await loadDbSources()
-  } else if (res?.error) toast.error(res.error.message)
-}
-
-async function updateSource(row) {
-  const res = await modStore.externalDbUpdate(row.name)
-  if (res?.ok) {
-    toast.success(`${row.label} 已更新`)
-    await loadDbSources()
-  } else if (res?.error) toast.error(res.error.message)
+function goDbSettings() {
+  ui.navigate('settings')
+  ui.settingsTab = 'databases'
 }
 
 const modStore = useModStore()
@@ -302,7 +225,6 @@ async function openUrl(url) {
 }
 
 onMounted(() => {
-  void loadDbSources()
-  void modStore.gitSourceList()
+    void modStore.gitSourceList()
 })
 </script>

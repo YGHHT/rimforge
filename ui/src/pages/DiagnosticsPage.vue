@@ -4,16 +4,13 @@
       <TabButton v-for="tab in tabs" :key="tab.id" :active="active === tab.id" @click="active = tab.id">
         {{ tab.label }}
       </TabButton>
-      <div v-if="active === 'log'" class="ml-2 flex items-center gap-0.5 self-center">
-        <button
-          v-for="source in logSources"
-          :key="source.value"
-          type="button"
-          class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
-          :class="logSource === source.value ? 'bg-accent-primary/15 text-accent-primary' : 'text-text-subtle hover:bg-bg-hover'"
-          @click="setLogSource(source.value)"
-        >{{ source.label }}</button>
-      </div>
+      <SegmentedTabs
+        v-if="active === 'log'"
+        class="ml-2 self-center"
+        :options="logSources.map((s) => ({ id: s.value, title: s.label }))"
+        :model-value="logSource"
+        @update:model-value="setLogSource"
+      />
       <span v-if="active === 'log' && logSource === 'game' && activeFile" class="ml-auto self-center pr-2 text-[0.65rem] text-text-subtle">{{ activeFile }}</span>
     </div>
 
@@ -204,6 +201,143 @@
       <pre class="whitespace-pre-wrap rounded-md bg-bg-deep p-2 font-mono text-[0.6rem] leading-4 text-text-dim">{{ appLogText || '暂无应用日志' }}</pre>
     </div>
 
+    <!-- 存档：这个存档用过哪些模组 -->
+    <div v-else-if="active === 'saves'" class="flex min-h-0 flex-1 gap-1 p-2">
+      <div class="flex w-56 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
+        <div class="flex items-center gap-1 border-b border-border-base px-2 py-1.5">
+          <span class="text-[0.65rem] font-bold text-text-subtle">存档</span>
+          <span class="text-[0.6rem] text-text-subtle">{{ modStore.saves.length }}</span>
+          <button type="button" class="ml-auto rounded px-1 text-[0.6rem] text-text-subtle hover:bg-bg-hover" title="刷新存档列表" @click="loadSaves"><AppIcon name="refresh" :size="10" /></button>
+        </div>
+        <div class="flex-1 overflow-y-auto p-1">
+          <button
+            v-for="save in modStore.saves"
+            :key="save.path"
+            type="button"
+            class="mb-0.5 block w-full rounded-md px-2 py-1.5 text-left text-[0.65rem]"
+            :class="selectedSave?.path === save.path ? 'bg-accent-primary/15 text-accent-primary' : 'text-text-dim hover:bg-bg-hover'"
+            @click="openSave(save)"
+          >
+            <span class="block truncate font-semibold">{{ save.name }}</span>
+            <span class="block text-[0.55rem] text-text-subtle">{{ save.game_version || '—' }} · {{ save.mod_count }} 模组</span>
+          </button>
+          <p v-if="!modStore.saves.length" class="p-2 text-[0.6rem] leading-4 text-text-subtle">
+            没找到存档。目录：{{ modStore.savesPath || '—' }}
+          </p>
+        </div>
+      </div>
+      <div class="flex min-w-0 flex-1 flex-col overflow-y-auto rounded-md border border-border-base bg-bg-surface p-3">
+        <template v-if="saveDetails">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-bold text-text-main">{{ saveDetails.name }}</span>
+            <span class="text-[0.65rem] text-text-subtle">{{ saveDetails.game_version || '—' }} · {{ saveDetails.mod_ids.length }} 模组</span>
+            <button
+              type="button"
+              class="ml-auto rounded bg-accent-primary/90 px-2.5 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary"
+              @click="applySave"
+            >应用该存档顺序</button>
+          </div>
+          <div class="mt-2 flex flex-wrap gap-1.5 text-[0.65rem]">
+            <span class="rounded bg-accent-success/15 px-1.5 py-0.5 text-accent-success">已装 {{ saveDetails.resolved.length }}</span>
+            <span v-if="saveDetails.inactive.length" class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-accent-warn">未启用 {{ saveDetails.inactive.length }}</span>
+            <span v-if="saveDetails.unknown.length" class="rounded bg-accent-danger/15 px-1.5 py-0.5 text-accent-danger">缺失/未知 {{ saveDetails.unknown.length }}</span>
+          </div>
+          <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">应用会先创建快照，再按这个存档里记录的模组顺序替换当前启用列表；未知模组会被跳过。</p>
+          <div v-if="saveDetails.unknown.length" class="mt-2 rounded border border-accent-danger/30 bg-accent-danger/5 p-2">
+            <p class="mb-1 text-[0.65rem] font-bold text-accent-danger">缺失/未知</p>
+            <p class="break-all font-mono text-[0.6rem] leading-4 text-text-subtle">{{ saveDetails.unknown.slice(0, 80).join(' · ') }}</p>
+          </div>
+          <div class="mt-2 rounded border border-border-base/50 bg-bg-deep/50 p-2">
+            <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">存档模组顺序</p>
+            <p class="break-all font-mono text-[0.6rem] leading-4 text-text-dim">{{ saveDetails.resolved.slice(0, 120).join(' → ') }}</p>
+          </div>
+        </template>
+        <div v-else class="flex h-full items-center justify-center text-[0.65rem] text-text-subtle">
+          选择左侧存档查看它用过的模组。
+        </div>
+      </div>
+    </div>
+
+    <!-- 二分找坏模组 -->
+    <div v-else-if="active === 'bisect'" class="flex-1 overflow-y-auto p-3">
+      <div class="max-w-2xl rounded-md border border-border-base bg-bg-surface p-3 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-bold">二分找坏模组</span>
+          <span class="text-[0.65rem] text-text-subtle">每轮停用一半候选；你启动游戏确认是否仍报错，直到只剩一个</span>
+        </div>
+        <template v-if="modStore.bisect?.found">
+          <div class="mt-3 rounded-md border border-accent-success/40 bg-accent-success/10 p-3">
+            <p class="text-sm font-bold text-accent-success">嫌疑模组：{{ modStore.bisect.found }}</p>
+            <p class="mt-1 text-[0.65rem] text-text-subtle">原启用列表已恢复；可以先看它的日志/依赖，再决定停用或换替代。</p>
+          </div>
+          <button type="button" class="mt-3 rounded bg-bg-muted px-3 py-1.5 text-[0.7rem] hover:bg-bg-hover" @click="modStore.bisect = null">再找一次</button>
+        </template>
+        <template v-else-if="modStore.bisect">
+          <div class="mt-3 grid grid-cols-3 gap-2 text-center">
+            <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold">{{ modStore.bisect.round }}</div><div class="text-[0.6rem] text-text-subtle">轮次</div></div>
+            <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold text-accent-warn">{{ modStore.bisect.remaining }}</div><div class="text-[0.6rem] text-text-subtle">剩余候选</div></div>
+            <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold text-accent-danger">{{ modStore.bisect.disabled.length }}</div><div class="text-[0.6rem] text-text-subtle">本轮停用</div></div>
+          </div>
+          <p class="mt-2 text-[0.65rem] leading-4 text-text-subtle">
+            本轮已停用：<span class="font-mono">{{ modStore.bisect.disabled.slice(0, 40).join(', ') }}</span>
+          </p>
+          <div class="mt-3 flex flex-wrap gap-1.5">
+            <button type="button" class="rounded bg-accent-primary/90 px-3 py-1.5 text-[0.7rem] font-bold text-on-accent-primary hover:bg-accent-primary" @click="modStore.launchGame()">启动游戏测试</button>
+            <button type="button" class="rounded bg-accent-danger/90 px-3 py-1.5 text-[0.7rem] font-bold text-on-accent-danger hover:bg-accent-danger" @click="modStore.bisectStep(true)">仍然报错</button>
+            <button type="button" class="rounded bg-accent-success/90 px-3 py-1.5 text-[0.7rem] font-bold text-on-accent-success hover:bg-accent-success" @click="modStore.bisectStep(false)">正常了</button>
+            <button type="button" class="rounded bg-bg-muted px-3 py-1.5 text-[0.7rem] hover:bg-bg-hover" @click="modStore.bisectCancel()">取消并恢复原列表</button>
+          </div>
+          <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">每轮会写 ModsConfig；开始时会自动快照，结束/取消都会把原列表写回去。</p>
+        </template>
+        <template v-else>
+          <p class="mt-3 text-[0.65rem] leading-4 text-text-subtle">
+            开始后 RimForge 会把可二分的启用模组分半停用，并写入 ModsConfig。你启动游戏看是否还报错：
+            仍报错 → 问题在停用的一半；正常了 → 问题在保留的一半。反复几次即可锁定。
+          </p>
+          <button type="button" class="mt-3 rounded bg-accent-primary/90 px-3 py-1.5 text-[0.7rem] font-bold text-on-accent-primary hover:bg-accent-primary" @click="modStore.bisectStart()">开始二分</button>
+        </template>
+      </div>
+    </div>
+
+    <!-- Harmony 补丁内省 -->
+    <div v-else-if="active === 'harmony'" class="flex-1 overflow-y-auto p-3">
+      <div class="max-w-3xl rounded-md border border-border-base bg-bg-surface p-3 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm font-bold">Harmony 补丁内省</span>
+          <span class="text-[0.65rem] text-text-subtle">只读解析已启用模组的 DLL，不运行模组代码；推断规则以最低优先级参与排序</span>
+          <button type="button" class="ml-auto rounded bg-accent-primary/90 px-2.5 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-primary disabled:opacity-40" :disabled="harmonyLoading" @click="scanHarmony">{{ harmonyLoading ? '扫描中…' : '扫描 DLL' }}</button>
+          <button v-if="harmony?.rules?.length" type="button" class="rounded bg-accent-cool/90 px-2.5 py-1 text-[0.65rem] font-bold text-on-accent-primary hover:bg-accent-cool" @click="applyHarmony">应用推断规则</button>
+          <button v-if="harmony?.applied" type="button" class="rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] hover:bg-bg-hover" @click="clearHarmony">清除推断规则</button>
+        </div>
+        <div v-if="harmony" class="mt-3 grid grid-cols-4 gap-2 text-center">
+          <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold">{{ harmony.patch_count ?? harmony.patches?.length ?? 0 }}</div><div class="text-[0.6rem] text-text-subtle">补丁</div></div>
+          <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold text-accent-danger">{{ harmony.conflicts?.length ?? 0 }}</div><div class="text-[0.6rem] text-text-subtle">同方法冲突</div></div>
+          <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold text-accent-cool">{{ harmony.rules?.length ?? 0 }}</div><div class="text-[0.6rem] text-text-subtle">可推断规则</div></div>
+          <div class="rounded bg-bg-muted p-2"><div class="text-lg font-bold">{{ harmony.scanned_dlls ?? 0 }}</div><div class="text-[0.6rem] text-text-subtle">扫描 DLL</div></div>
+        </div>
+        <p v-if="harmony?.error" class="mt-2 rounded border border-accent-danger/30 bg-accent-danger/5 p-2 text-[0.65rem] text-accent-danger">{{ harmony.error.message }}</p>
+        <template v-if="harmony?.conflicts?.length">
+          <p class="mt-3 mb-1 text-[0.65rem] font-bold text-accent-danger">多个模组补同一个方法</p>
+          <div class="max-h-40 overflow-auto rounded border border-border-base/50 bg-bg-deep/50 p-1.5 font-mono text-[0.6rem] leading-4">
+            <div v-for="item in harmony.conflicts.slice(0, 40)" :key="item.target" class="border-b border-border-base/20 py-0.5 last:border-0">
+              {{ item.target }} ← {{ item.mods.join(', ') }}
+            </div>
+          </div>
+        </template>
+        <template v-if="harmony?.rules?.length">
+          <p class="mt-3 mb-1 text-[0.65rem] font-bold text-accent-cool">推断的 loadAfter 规则</p>
+          <div class="max-h-40 overflow-auto rounded border border-border-base/50 bg-bg-deep/50 p-1.5 font-mono text-[0.6rem] leading-4">
+            <div v-for="item in harmony.rules.slice(0, 60)" :key="`${item.package_id}|${item.target_id}`" class="border-b border-border-base/20 py-0.5 last:border-0">
+              {{ item.package_id }} → {{ item.target_id }}
+            </div>
+          </div>
+        </template>
+        <p v-if="!harmony" class="mt-3 text-[0.65rem] leading-4 text-text-subtle">
+          点击「扫描 DLL」读取启用模组的 Assemblies；目标类型属于另一个模组时，会生成一条低优先级 loadAfter 提示。冲突表示多个模组补同一个方法，需要人工判断。
+        </p>
+      </div>
+    </div>
+
     <!-- 依赖图 -->
     <div v-else class="flex-1 overflow-y-auto p-3">
       <p class="mb-2 text-[0.65rem] text-text-subtle">箭头方向：模组 → 其依赖的模组。红色表示依赖未启用。</p>
@@ -224,15 +358,21 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
+import { useConfirmStore } from '../stores/confirm'
+import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import AppIcon from '../components/AppIcon.vue'
+import SegmentedTabs from '../components/SegmentedTabs.vue'
 
 const modStore = useModStore()
 const ui = useUiStore()
+const confirm = useConfirmStore()
 onMounted(async () => {
   await modStore.loadLogs()
   modStore.loadIssues()
+  void modStore.loadSaves()
+  void modStore.bisectStatus()
   if (modStore.logFiles.length) openFile(modStore.logFiles[0].name)
 })
 
@@ -240,12 +380,80 @@ const tabs = [
   { id: 'log', label: '日志' },
   { id: 'attribution', label: '错误归因' },
   { id: 'troubleshoot', label: '故障排除' },
+  { id: 'saves', label: '存档' },
+  { id: 'bisect', label: '找坏模组' },
+  { id: 'harmony', label: 'Harmony 内省' },
   { id: 'graph', label: '依赖图' },
 ]
 const active = computed({
   get: () => ui.diagnosticsTab,
   set: (value) => { ui.diagnosticsTab = value },
 })
+
+const selectedSave = ref(null)
+const saveDetails = ref(null)
+const harmony = ref(null)
+const harmonyLoading = ref(false)
+
+async function scanHarmony() {
+  harmonyLoading.value = true
+  try {
+    harmony.value = await call('harmony_scan', false)
+  } finally {
+    harmonyLoading.value = false
+  }
+}
+
+async function applyHarmony() {
+  const res = await call('harmony_apply_rules')
+  if (res?.ok) {
+    harmony.value = { ...harmony.value, applied: res.applied }
+    toast.success(`已应用 ${res.applied} 条 Harmony 推断规则`)
+  } else if (res?.error) {
+    toast.error(res.error.message)
+  }
+}
+
+async function clearHarmony() {
+  await call('harmony_clear_rules')
+  harmony.value = { ...harmony.value, applied: 0 }
+  toast.info('Harmony 推断规则已清除')
+}
+
+async function loadSaves() {
+  await modStore.loadSaves()
+  if (selectedSave.value) {
+    const still = modStore.saves.find((save) => save.path === selectedSave.value.path)
+    if (!still) {
+      selectedSave.value = null
+      saveDetails.value = null
+    }
+  }
+}
+
+async function openSave(save) {
+  selectedSave.value = save
+  const res = await modStore.getSaveDetails(save.path)
+  if (res?.ok) {
+    saveDetails.value = res
+  } else {
+    saveDetails.value = null
+    if (res?.error) toast.error(res.error.message)
+  }
+}
+
+async function applySave() {
+  if (!saveDetails.value) return
+  const ok = await confirm.ask({
+    title: `按存档「${saveDetails.value.name}」恢复顺序？`,
+    message: `会用这个存档记录的 ${saveDetails.value.resolved.length} 项模组替换当前启用列表；应用前自动快照，之后仍可回滚。`,
+    confirmLabel: '应用',
+  })
+  if (!ok) return
+  const res = await modStore.applySaveOrder(saveDetails.value.path)
+  if (res?.ok && selectedSave.value) await openSave(selectedSave.value)
+}
+
 const activeFile = ref('')
 const logSource = ref('game')
 const logSources = [
@@ -301,7 +509,8 @@ function unfixableMissing(issue) {
 function fixHint(issue) {
   if (issue.type === 'incompatible') return '无引导修复:互斥需要你决定禁用哪一个(排序页手动处理)'
   if (issue.type === 'duplicate_package_id') return '无引导修复:去模组页「残留扫描」清理重复包'
-  if (issue.type === 'rule_violation') return '无引导修复:去规则页查看相关规则'
+  if (issue.type === 'rule_violation') return '无引导修复:排序页右栏「规则」页签查看相关规则'
+  if (issue.type === 'version_unsupported') return '无引导修复:找模组更新,或确认游戏版本'
   return ''
 }
 

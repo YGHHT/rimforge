@@ -21,6 +21,12 @@
 > 确认才落盘"(排序/启停→排序页待确认卡;约束经草稿「采纳为规则」),
 > 拒绝=忽略草稿(内存态,重启即清)。
 >
+> **修订(2026-11)**:「building-native-ui 可迁移模式」补二批 7 条
+> (头部 ⋯ 溢出菜单/菜单内联状态项/危险项标红/浮层两档高度/筛选防抖与
+> 清除重置/大数字紧凑格式/分段控件规则)+ 明确不迁清单;资料源已随技能库
+> 归入「6-Cherry Studio 生态」。另起三批:RimCrow 同构组件代码级借用
+> (lucide 图标包/CommonSwitch/SegmentedTabs,VirtualDragList 待评估)。
+>
 > **布局收纳三招(新增功能一律先走这三招,不动主界面)**:
 > ① 页签——同任务域次级功能收页签;② 浮层——低频大内容弹层(diff/issues/rules 已有机制);
 > ③ 条件显示——没数据不渲染。任何页面首屏不加滚动即见全部主干。
@@ -90,18 +96,19 @@
 
 | 区块 | 组件 | 类型 | 行为 |
 | --- | --- | --- | --- |
-| 详情栏(左,可关) | 预览图 / 名称 / 包 ID / 作者 / 版本 / 来源+#位次 / 标签 chips(无则"去添加")/ 用户备注 | 详情卡 | `get_mod_preview` |
+| 详情栏(左,可关) | 16:9 **原图预览**(等比完整显示,不裁切;点击打开大图,Esc 关闭) / 名称+#位次 / 包 ID / 来源/分类/联锁/语言包/MP 徽标 / 作者/版本/工坊 ID/大小/更新/路径 / **描述(可展开)** / **依赖列表(未启用/缺失)** / 必须在之后/之前/不兼容 chips / **问题 top 3** / 替代建议 / 标签+备注 / 规则/模组页/依赖与诊断/打开工坊 | 详情卡 | `get_mod_preview`(原图,缓存 24 条) / `get_user_data`; workspace 载荷带 description/workshopId/size/updatedAt |
 | | 「规则」「模组页」「依赖与诊断」按钮 | 跳转 | RulesOverlay/模组页/诊断页 |
-| 停用列表(中,可关) | 列表头:计数 + 来源 chips(全部/工坊/本地/核心);行:拖拽把手⠿ + 别名(用户色左条)+ 来源徽标 + 「启用」按钮(追加到启用列表末尾) | 可拖列表 | `enable_mod` |
-| 启用列表(右,主区) | 列表头:计数 + **插入位置提示**(#N)+ 冲突/问题徽标(点击开 IssuesOverlay)+ 搜索框 + 「列」显隐菜单;第二行:来源 chips + 状态 chips(全部/有错误/有警告);行:把手 + 序号 + 别名 + 来源徽标 + 严重度圆点(红/黄,tooltip 归因) | 可拖列表 | RimSort InternalMove 语义:插入线画目标行上/下半 |
+| 停用列表(中,可关) | 列表头(与启用列表同构):计数(筛选/总数) + 搜索框 + 筛选开关;第二行:来源 chips(全部/工坊/本地/核心);行:拖拽把手⠿ + 别名(用户色左条)+ 来源徽标 + 「启用」按钮(追加到启用列表末尾) | 可拖列表 | `enable_mod` |
+| 启用列表(右,主区) | 列表头(与停用列表同构):计数(筛选/总数)+ **插入位置提示**(#N)+ 冲突/问题徽标(点击开 IssuesOverlay)+ 搜索框 + 筛选开关 + 「列」显隐菜单;第二行:来源 chips + 状态 chips(全部/有错误/有警告);行:把手 + 序号 + 别名 + 来源徽标 + 严重度圆点(红/黄,tooltip 归因) | 可拖列表 | RimSort InternalMove 语义:插入线画目标行上/下半 |
 | | 空状态 | 引导 | 未检测到游戏:配置路径按钮(FirstRunSetup)+ 去设置 |
-| 工具侧栏(最右,可关) | 页签:临时 / 分组 / 备份 | 页签 | |
+| 工具侧栏(最右,可关) | 页签:临时 / 分组 / 联锁 / 备份 | 页签 | |
 | | 临时列表 | 列表 | 下次启动自动移除([RC] tempIds 语义);「取消」按钮 |
 | | 分组 | 列表+表单 | 名称输入 + 「保存当前」;每组「应用」(替换启用列表)/「删除」 |
+| | 联锁 | 列表+操作 | 选中 ≥2 个启用模组 → 「创建联锁」;联锁内整组移动;「解除」;一个模组只能属于一个联锁 |
 | | 备份 | 列表 | 最近 8 条快照 + 「显示全部」展开(全量管理);行内「复制清单」「恢复」(先自动备份)。快照的家(独立页已取消) |
 | 操作按钮组(侧栏底,[RC] 布局) | 扫描 / 自动排序 / 重置 / 保存(dirty 时「保存 *」脉冲) + **「导入清单」「复制排序」**([RS] File 菜单语义,只进不出) | 按钮组 | `rescan` / `autoSort` / `resetOrder` / `save` / `import_order_v2` / `export_order('text')`;下沿提示"保存前自动快照 · Ctrl+S" + 「查看改动」(DiffOverlay) |
-| 行右键菜单 | 复制 packageId / 置顶 / 上移 / 下移 / 设为临时(取消) / 查看规则 | 菜单 | |
-| 行交互 | 单击选中、双击定位、拖拽跨列(停用↔启用)、Ctrl+S 保存 | | 撤销/重做 Ctrl+Z/Y |
+| 行右键菜单 | 复制 packageId / 置顶 / 上移 / 下移 / 设为临时(取消) / 解除联锁(若有) / 查看规则 | 菜单 | |
+| 行交互 | 单击选中；Shift 连选 / Ctrl 点选 / Ctrl+A 全选 / Ctrl+I 反选；↑↓ 移动焦点、Shift+↑↓ 扩展；选中多行或联锁成员时拖动整组跨列(停用↔启用)；Ctrl+S 保存 | 多选条(停用/启用/创建联锁/复制/取消) | 撤销/重做 Ctrl+Z/Y |
 
 **待办(排序需求)**:AI 待确认**横幅**(有草稿才出现,明细浮层,R1–R3;草稿永不进主
 布局,受影响行只加行内 badge「AI 建议动过」,拖拽热区不变——约束见 mcp-sort-transfer
@@ -115,11 +122,11 @@
 
 | 区块 | 组件 | 类型 | 行为 |
 | --- | --- | --- | --- |
-| Tab:库存矩阵 | 计数 + 筛选 chips(全部/核心/工坊/本地/有错误/有警告/重复/未启用)+ 搜索框;卡片网格(名称[别名优先]/来源徽标/包 ID/版本/依赖数/未启用/错误数/警告数);单击选中、双击到排序页 | 卡片网格 | 前端过滤 + `duplicateIds` 计算 |
+| Tab:库存矩阵 | 计数 + 筛选 chips(全部/核心/工坊/本地/有错误/有警告/重复/未启用)+ 搜索框 + **分类下拉**(框架/本体/库/内容/补丁/贴图/界面/性能);卡片网格(名称[别名优先]/来源徽标/分类徽标/包 ID/版本/依赖数/未启用/错误数/警告数);单击选中、双击到排序页;Shift/Ctrl 多选、Ctrl+A/I、↑↓ 导航 | 卡片网格 | 前端过滤 + `duplicateIds` + `mod_categories` |
 | Tab:工坊浏览 | 计数 + 「含工坊更新时间」徽标 + 搜索框;**SteamCMD 条**(安装状态 + 下载/重新下载按钮 + 工坊 ID 批量输入 + 「下载」「导入游戏」+ **「导入模组 zip」**);卡片网格(名称/工坊徽标/包 ID/ID/大小/更新时间/未启用) | 网格+表单 | `steamcmd_status` / `steamcmd_download` / `steamcmd_download_items` / `steamcmd_import` / `import_mod_zip` |
 | Tab:合集 | 名称+说明输入 + 「打包当前启用列表」+「导出目录」;合集卡(名称/项数/时间/说明/删除);导入区(文件选择 + 粘贴 `.rfcollection.json`);说明:合集只存清单不动 ModsConfig | 列表+表单 | `save_collection` / `delete_collection` / `export_collection` / `import_collection` / `open_exports_dir` [自] |
 | 右侧详情(合集) | 名称/项数/创建时间/说明 + 「应用合集」(确认后应用,保存才落盘)/「导出 JSON」+ 模组清单 | 详情 | `apply_collection` |
-| 右侧详情(模组) | 预览图(无则占位)/名称/包 ID/dl:作者、版本、来源、状态(启用中 #N/未启用)、工坊 ID、大小、更新时间、路径;依赖列表(可点击跳转,标未启用/缺失);问题列表(严重度+建议);**用户数据表单**(别名/颜色/标签/备注 + 保存);「在排序页定位」「打开工坊页面」「**导出 zip**」 | 详情+表单 | `get_mod_preview` / `save_user_data` / `open_external` / `export_mod_zip` |
+| 右侧详情(模组) | 预览原图(等比完整显示,无则占位)/名称/包 ID/dl:作者、版本、来源、状态(启用中 #N/未启用)、工坊 ID、大小、更新时间、路径;依赖列表(可点击跳转,标未启用/缺失);问题列表(严重度+建议);**用户数据表单**(别名/颜色/标签/备注 + 保存);「在排序页定位」「打开工坊页面」「**导出 zip**」 | 详情+表单 | `get_mod_preview` / `save_user_data` / `open_external` / `export_mod_zip` |
 | 头部工具 | 「残留扫描」按钮 → **浮层**([RC] ModResidueCleanupModal 语义):残留三段(孤儿/重复/共存,勾选+全选+二次确认删除)+ 模组设置文件清理(自动备份)+「打开 Mods 目录」;「AI 生成别名」按钮(待办,[RC]) | 按钮+浮层 | `scan_residue_now` / `delete_residue` / `mod_settings_info` / `mod_settings_delete` |
 
 **待办(排序需求 R14/R15)**:use-this-instead 替代卡(数据已有);[RC] AI 批量别名(待办)。
@@ -143,9 +150,9 @@ plan 采纳的规则标「AI」);规则编辑器**一期**=行内可编辑/用�
 **二期**=从元数据填充/拖入 MOD/多行批量;来源优先级可调(链在左栏直接调,见上);
 社区库来源四模式(配置在补全页)。
 
-## 5. 诊断(DiagnosticsPage)— 5 页签
+## 5. 诊断(DiagnosticsPage)— 7 页签
 
-定位:日志 + 归因 + 故障排除 + 依赖图;[BMS] 归因的家,AI 排序的数据源。
+定位:日志 + 归因 + 故障排除 + 存档 + 二分 + Harmony + 依赖图;[BMS] 归因的家,AI 排序的数据源。
 
 | 页签 | 组件 | 类型 | 行为 |
 | --- | --- | --- | --- |
@@ -153,6 +160,9 @@ plan 采纳的规则标「AI」);规则编辑器**一期**=行内可编辑/用�
 | 日志(应用) | 路径 + 「刷新」 + 日志文本(300 行) | 文本 | `get_app_log` |
 | 错误归因 | 统计卡 ×4(错误块/含重复总计/ERROR/WARNING+EXCEPTION);归因模式列表(by_pattern ×count);可疑模组列表(suspect_mods ×count) | 统计 | `get_error_summary`(含 error_history) |
 | 故障排除 | 问题列表:严重度徽标/类型徽标/模组 chips(点击定位)/消息/evidence/建议动作 ul | 列表 | `get_issues`(diagnose_load_order,真实规则) |
+| 存档 | 左侧 .rws 列表(名称/版本/模组数)+ 右侧详情(已装/未启用/缺失、存档顺序);「应用该存档顺序」(先快照再写 ModsConfig) | 列表+详情 | `list_saves` / `save_details` / `apply_save_order` |
+| 找坏模组 | 二分向导:轮次/剩余候选/本轮停用;「启动游戏测试」「仍然报错」「正常了」「取消并恢复」 | 向导 | `bisect_start` / `bisect_step` / `bisect_cancel`;开始快照,结束恢复原列表 |
+| Harmony 内省 | 扫描已启用模组 DLL:补丁数/同方法冲突/可推断规则/扫描 DLL 数;冲突列表、推断 loadAfter 列表;「应用推断规则」「清除」 | 列表+按钮 | `harmony_scan` / `harmony_apply_rules` / `harmony_clear_rules`;dnfile 只读,规则 DYNAMIC 最低权重 |
 | 依赖图 | 边列表:from ─▶ to(红色=缺失,「缺失」徽标);说明文字 | 列表 | 前端由 activeMods.dependencies 计算 |
 
 [MO2] problemsdialog 吸收的四个细节(源码 `problemsdialog.cpp` / `mainwindow.cpp`):
@@ -254,6 +264,7 @@ plan 采纳的规则标「AI」);规则编辑器**一期**=行内可编辑/用�
 | 区块 | 组件 | 类型 | 行为 |
 | --- | --- | --- | --- |
 | 统计卡 ×4 | 含贴图模组 / 已优化(绿) / 待处理(黄) / 失败(红) + 「刷新统计」 | 统计 | `texture_metrics` |
+| 贴图冲突 | 「扫描冲突」:同相对路径被多个已启用模组提供的贴图,最多 30 组;每组显示路径 + 最多 4 个模组缩略图;只读,不改文件 | 列表+预览 | `texture_conflicts(preview=True)` |
 | 模组列表 | 勾选列表(名称 + 状态徽标) | 列表 | 同上 |
 | 处理选项(右) | 干跑复选;说明(逐模组无损压缩,DDS/ZSTD 管线后续);「处理选中(N)」/干跑时「预演选中(N)」;**进度行**(第 k/N · 当前:模组名 + spinner);处理中「取消」按钮(软停);结果日志行(失败带原因) | 表单+输出 | `optimize_textures(pid)` 逐个调用 [RC/todds 语义] |
 
@@ -293,20 +304,20 @@ plan 采纳的规则标「AI」);规则编辑器**一期**=行内可编辑/用�
 
 **定位:只进不出。** 软件自洽,不做对外输出套件(rentry 分享/推荐清单导出等不做);
 唯一对外能力 = **把其他软件的排序导入进来**(RimSort JSON / RimPy XML / ModList.xml /
-RC- 分享码 / 纯文本等八格式全认)。导出仅保留一个「复制排序」(纯文本,发朋友够用)。
+RimWorld .rml / RC- 分享码 / 纯文本等十格式全认)。导出仅保留一个「复制排序」(纯文本,发朋友够用)。
 
 | 迁移项 | 去处 |
 | --- | --- |
-| 清单导入(拖/粘贴→识别→预览→应用,八格式) | 排序页「导入清单」按钮 + 浮层;Ctrl+K 动作 |
+| 清单导入(拖/粘贴→识别→预览→应用,十格式) | 排序页「导入清单」按钮 + 浮层;Ctrl+K 动作 |
 | 复制当前排序(纯文本) | 排序页「复制排序」按钮(快照侧栏已有同款「复制清单」) |
-| ~~八格式导出下拉 / rentry 清单 / 推荐清单导出~~ | **不做**(自洽定位) |
+| ~~十格式导出下拉 / rentry 清单 / 推荐清单导出~~ | **不做**(自洽定位) |
 | 模组 zip 导出 | 模组页详情栏「导出 zip」按钮(备件用途,非清单分享) |
 | 模组 zip 导入 | 模组页工坊 tab(与 SteamCMD「导入游戏」并排) |
 
 数据源不变:`import_order_v2` / `export_order`(仅 text 路径)/ `export_mod_zip` / `import_mod_zip`。导入应用前自动快照、保留未知项选项(排序需求)随浮层实现。
 
-**八格式清单**(`services/load_order_formats.py` FORMATS 6 种 + 原生 2 种;
-每种一个 fixture + 一条 round-trip 测试,验收「格式全认」逐行可测):
+**十格式清单**(`services/load_order_formats.py` 导出 7 种 + 仅导入 `savegame` 1 种 + 原生 2 种;
+每种一个 fixture + 一条 round-trip/导入测试,验收「格式全认」逐行可测):
 
 | # | 格式 | 识别方式 | fixture 要点 |
 | --- | --- | --- | --- |
@@ -318,6 +329,8 @@ RC- 分享码 / 纯文本等八格式全认)。导出仅保留一个「复制排
 | 6 | RC- 分享码 | `RC-` 前缀 | zlib+base64+校验和(`share_code.py` 已有) |
 | 7 | ModsConfig.xml | `<ModsConfigData>` | 原生格式,含 version + activeMods |
 | 8 | .rfcollection.json | 合集文件 | 合集应用走模组页合集 tab,同一导入管线 |
+| 9 | RimWorld .rml | `<savedModList>` / `modSteamIds` | `modList/ids` 优先,`meta/modIds` 回退;兼容 UTF-8 BOM |
+| 10 | RimWorld 存档 .rws | `<savegame>` | 仅导入；读 `meta/modIds`,用于「这个存档用过哪些模组」 |
 
 ## 12. 快照(已并入排序页,独立页取消)
 
@@ -342,7 +355,7 @@ RC- 分享码 / 纯文本等八格式全认)。导出仅保留一个「复制排
 | 环境 | `InstancesPanel`:数量 + 模式徽标 + 说明(调试环境 data/ModsConfig.xml,不可删);环境卡:名称 + 「本地测试」徽标 + 使用中徽标 + ModsConfig 路径 + 删除 | `list/create/delete/switch_instance` |
 | 高级 | 数据目录说明;**调试模式开关**(状态徽标「调试状态运行中/未开启」+「打开调试文件夹」+ 叠加语义说明) | `set_debug_mode` / `open_debug_folder` |
 | 关于 | 应用更新(禁用待接入);版本号;设计参考致谢(RimCrow 行为规范/RimSort 格式语义/BMS 归因模式) | |
-| MCP | `McpSettings` 四段:①服务开关(启动/停止 + 端口 1024-65535 + 运行地址,仅绑 127.0.0.1,无密钥时匿名只读)②客户端密钥(名称+作用域只读/读写 → 新建;密钥仅显示一次+复制;密钥表:名称/作用域/创建/最近使用/吊销[60s 倒计时后物理删除])③客户端配置片段(Claude Desktop stdio / Cursor·Cherry·VS Code HTTP,一键复制)④调用审计(最近 20 条:时间/工具/客户端/耗时/结果) | `mcp_start/stop/create_key/list_keys/revoke/get_audit` |
+| MCP | `McpSettings` 四段:①服务开关(HTTP 启动/停止 + 端口 1024-65535 + 运行地址,仅绑 127.0.0.1,无密钥时匿名只读;**stdio 独立进程,不受 HTTP 开关影响,显示客户端 PID/最近活动/累计调用**;「退出 RimForge 时结束后台 stdio 进程」默认开)②客户端密钥(名称+作用域只读/读写 → 新建;密钥仅显示一次+复制;密钥表:名称/作用域/创建/最近使用/吊销[60s 倒计时后物理删除])③客户端配置片段(密钥输入/新建后自动带入 + Claude Desktop stdio / Cursor / Cherry Studio / VS Code / Claude Code,各自 schema 与 Bearer 头,一键复制;详见 `docs/mcp-client-setup.md`)④调用审计(最近 20 条:时间/工具/客户端/耗时/结果) | `mcp_start/stop/create_key/list_keys/revoke/get_audit`;stdio 心跳 `data/mcp_stdio/*.json` + `%LOCALAPPDATA%\RimForge\mcp_stdio`;GUI 退出时按设置结束本安装目录的 `serve-mcp` |
 
 **待办(排序需求 R10/R13)**:排序策略下拉扩展;来源优先级;宽松互斥开关;tier 设置。
 
@@ -357,7 +370,7 @@ RC- 分享码 / 纯文本等八格式全认)。导出仅保留一个「复制排
 | 分章节说明 | 排序怎么玩(拖拽/右键/自动排序)/ AI 排序怎么用(MCP 交卷→确认→回滚)/ 调试模式是什么时候开的 | 锚点跳转对应页 |
 | 从其他工具迁移对照卡 | RimSort / RimCrow / BetterModSort 用户各一屏:原来习惯的功能现在在哪页 | 静态对照表 |
 | 快捷键表 | Ctrl+K/S/Z/Y/D/F1/Ctrl+1..9 | |
-| MCP 配置片段 | HTTP + Bearer key JSON + Claude Code 一行命令 | |
+| MCP 配置片段 | 五种客户端 + Bearer key 写法；完整步骤见 `docs/mcp-client-setup.md` | |
 
 **TourOverlay 教程库**([MO2] tutorials 架构:步骤=配置数组,可取消,可重播):
 
@@ -387,9 +400,11 @@ RC- 分享码 / 纯文本等八格式全认)。导出仅保留一个「复制排
   跳到另一页继续同一套教程;firststeps 从排序页跳到设置页接上 AI 连接一步。
 - **文案随状态变**(MO2 通知一步先查"现在有没有问题"再拼文本):步骤可读
   当前工作区状态,有诊断结果时说"你现在正好有一条",没有就说"以后会出现在这"。
-- **随时可退**(MO2 `TutorialCanceller`):说明卡旁常驻「跳过引导」,点了立即
-  收摊,完成标记记为"已跳过"不再自动弹。
-- **完成标记持久化**,不重复打扰;引导页 = 教程库入口(重播 + 分章节 + 迁移对照)。
+- **随时可退**(MO2 `TutorialCanceller`):说明卡旁常驻「跳过引导」,**步骤 0 也有**;
+  点了立即收摊,完成标记记为"已跳过"不再自动弹。
+- **完成标记持久化**:localStorage + 后端 `settings.json` 的 `tutorial_done`;WebView2 使用
+  `data/webview` 持久 profile,正常关闭/重开不再重弹;profile 被清也能从 settings 恢复。
+  引导页 = 教程库入口(重播 + 分章节 + 迁移对照)。
 - **「这是什么」说明模式**(MO2 primer 教程的 `tooltipWidget`,与线性引导并列的
   第二形态):不是按步骤走,而是一次给界面控件挂解释浮层,用户点哪讲哪;
   RimForge 作为引导页的附加模式(F1 或「界面说明」按钮进入,Esc 退出)。
@@ -469,6 +484,97 @@ MO2 出厂带 15 套用户可换主题(dark/dracula/parchment/skyrim/vs15 系列
   `theme.css`。
 - 未来开放自定义 = 改令牌值 + 加设置面板,**组件零改动**。
 
+### building-native-ui 可迁移模式(Expo Router UI 规范)
+
+资料:`building-native-ui`(Cherry Studio 生态技能包)。它是 React Native / Expo 规范,
+RimForge 的 pywebview + Vue 壳层不照搬 API,只迁移**交互模式**:
+
+- **缩略图 → 原图的 Zoom 过渡**:`ImageZoomViewer` 用 Teleport 全屏层 + 240ms
+  `opacity/transform` 过渡(尊重 `prefers-reduced-motion`)+ 顶部把手/关闭按钮/提示,
+  排序页和模组页共用;对应规范里 `Link.AppleZoom` 的「源图到原图」心智模型。
+- **表单页抽屉(Form Sheet)**:浮层保留「内容区 + 固定底栏」结构、顶部拖动把手语义;
+  复杂浮层(导入清单/规则编辑/冲突解决)后续统一按这个骨架整理。
+- **搜索空状态**:规范强调搜索无结果要明确回显 query;两个排序列表的「无匹配项」
+  改为带当前关键词/筛选条件的说明,不再让用户猜为何为空。
+- **数据可复制 + 等宽计数**:重要字段(packageId、描述)加 `select-text`;
+  列表序号/位次用 `tabular-nums`,滚动和排序时数字不跳动。
+- **状态存储订阅化**:规范要求 localStorage 之上做带订阅的存储层(简易设置用
+  localStorage/复杂数据用 SQLite/密钥用 SecureStore);RimForge 当前 UI 偏好在
+  localStorage,密钥/MCP key 由后端 scrypt KeyStore,方向一致;后续可把多个
+  `localStorage.getItem/setItem` 收敛为统一 store 工具,避免散落读写。
+
+**二批补充(2026-11,对照技能 references/ 的 search / toolbar-and-headers /
+form-sheet / controls 四篇,仍只迁交互模式):**
+
+- **头部主按钮 + 「⋯」溢出菜单**(toolbar-and-headers 的 Mail 收件箱模式):
+  页面/列表头部只留 ≤2 个主按钮,次级动作收进「⋯」下拉——与 §17 信息预算
+  (主操作 ≤3)同一条纪律的菜单层做法。落点建议:排序页操作按钮组留
+  扫描/自动排序/保存,重置/导入清单/复制排序收进 ⋯;模组页头部同理。
+- **菜单内联状态项**(MenuAction `isOn`):下拉菜单里的开关/单选组直接用勾选态
+  标示当前值(如「按名称/按位次」当前项打勾),不另开设置层。落点:排序页
+  「列」显隐菜单、来源/状态筛选下拉、排序策略下拉(设置→排序保留默认值)。
+- **菜单危险项标红 + 分隔**(MenuAction `destructive`):删除类动作(删用户规则/
+  Git 来源「卸载并删除文件」/吊销密钥/残留删除)在菜单与浮层列表里标红并与
+  普通项分隔;AppConfirm 二次确认只做最后一道,不替代视觉警示。
+- **浮层两档高度 + 半档背景可交互**(form-sheet detents):大内容浮层
+  (DiffOverlay/RulesOverlay/导入清单)支持「半高/全高」两档;半档时不遮暗
+  背景,用户可对照主列表操作(对应 `sheetLargestUndimmedDetent` 语义);
+  固定底栏不随档位滚动(延续已迁的 Form Sheet 骨架)。
+- **列表筛选防抖 + 清除即重置**(search.md debounce / cancel):客户端筛选
+  (排序/模组列表头搜索框、筛选 chips)输入防抖 ~300ms 再过滤;Esc 或「×」
+  清空关键词立即恢复全列表并重算计数;后端搜索(文件搜索页)保持回车显式
+  触发,不套防抖——接口签名 `search_content_v2` 不变。
+- **大数字紧凑格式**(SKILL.md Behavior「1.4M / 38k」):≥1000 的计数与文件
+  大小用紧凑格式(1.4k / 2.3M;大小 KB/MB/GB),配合已迁的 `tabular-nums`;
+  落点:工作台概览卡、诊断/贴图统计卡、各列表计数器、模组大小字段。
+- **分段控件收纳规则**(controls.md SegmentedControl):模式切换 ≤4 项用
+  分段/按钮组(现有字号、主题按钮组同构),>4 项才用下拉;标签 1–2 词;
+  不引入自定义配色,颜色走语义令牌(§主题系统)。
+
+**明确不迁**(与项目风格冲突或平台不适用,后续批次不必重议):装饰与进入/
+退出动画(无装饰动画铁律)、liquid glass 与渐变背景(扁平实心面板)、
+SF Symbols 图标体系(桌面自有图标)、expo-router 路由目录约定(Vue 无路由
+文件)、NativeTabs(桌面侧栏已同构)、触觉反馈、WebGPU/3D。
+
+### RimCrow 组件直接借用(2026-11 三批,MIT,代码级)
+
+同构栈(pywebview + Vue3 + Tailwind 4)允许代码级借用,登记于
+`THIRD_PARTY_NOTICES.md`;色板统一换 RimForge 语义令牌,不留 RimCrow 专属
+token(input-glass / --rgb-* / i18n `t()` 均不引入):
+
+- **SVG 图标**:手抄 path 的 `AppIcon.vue` 改为 `lucide-vue-next` 薄包装
+  (语义名 → lucide 组件映射,缺失兜底 Package;Steam 品牌 logo 保留本地
+  fill 路径)。后续新图标一律 lucide 语义名,不再手抄 path。
+- **CommonSwitch**(移植自 RimCrow input/CommonSwitch):迷你档已用于
+  MCP 设置「退出时结束 stdio 进程」;新设置开关优先用它,不再裸 checkbox。
+- **SegmentedTabs**(移植自 RimCrow tabs/SegmentedTabs):滑动指示块分段
+  控件,≤4 项规则不变;已用于诊断页日志源(游戏/应用)切换。
+- **VirtualDragList**(移植自 RimCrow list/,@tanstack/vue-virtual + 长按
+  反馈):2026-11 已落地排序页双列表,替代 HTML5 draggable 全量渲染 +
+  row-cv 内容可见性优化。分工边界:VDL 负责虚拟化、拖拽会话、自绘预览
+  (多选卡堆 + 数量徽章)、插入指示线、边缘自动滚动;落点写回仍走原 store
+  语义——visualIndex 锚点行取 before / 末尾取 after,经 applyDrop →
+  moveActiveManyBefore / enableMods / disableMods /
+  reorderInactiveManyBefore,筛选态(搜索/来源/状态)下锚点经
+  beforeIdFor 折算回 store 空间。长按反馈(vLongPressFeedback 指令 +
+  长按环样式)随组件进入,delay 默认 0(桌面即按即拖,触控可调)。
+
+### SJMCL 语义吸收(2026-11 四批,GPL-3.0+EXTRA,仅行为参考不拷码)
+
+Minecraft 启动器(Tauri+Rust+Next.js),roadmap 策略表已登记。取用三项:
+
+- **多源下载回退**(fallbackUrls 语义):外部四库 + 社区规则库的 GitHub
+  zip 下载,主源失败按序尝试内置镜像链(ghfast.top / gh-proxy.com,
+  `{url}` 模板替换),db_sources.json 的 `fallbacks` 键可整体覆盖;
+  成功的源记入 meta.url 便于排障。
+- **deeplink 对外协作**:`rimforge://` 协议(安装器 HKCU 注册),第二实例
+  持链接启动 → 写 data/deeplink.json 转发后退出;运行实例 UI 3s 轮询
+  take_deeplink 消费——`import?code=` 唤起全局导入浮层(分享码预填),
+  `page/<id>` 页面跳转。开发态可用 `python -m rimforge "rimforge://…"`。
+- **实例资源总览**:模组页新增「资源总览」页签(首位),bridge
+  resource_overview 一次盘点:模组(启用/停用/残留)、存档(数/量/最新)、
+  备份、导出、日志、数据库(已装/总数 + 规则条数)。
+
 ### 引导浮层视觉(Highlight.qml / TutorialDescription.qml)
 
 - 高亮框:圆角、黑色边框 3px、**透明度 0.1↔0.7 呼吸循环**(300ms 往复),不遮内容。
@@ -488,9 +594,9 @@ roadmap 16 页清单 → 11 页定案。每行一个去处;11 个保留页(工�
 | | 软约束审核队列 | 排序页 AI 草稿确认卡(交卷闭环,「采纳为规则」) |
 | | 审计时间线 | 工作台 AI 卡摘要 + `data/logs/audit.jsonl`(详情归设置→高级「打开日志目录」) |
 | ⑨ 残留清理 | 扫描/清理/模组设置文件 | 模组页头部「残留扫描」浮层(§8) |
-| ⑪ 传输 | 六/八格式清单导入 | 排序页「导入清单」浮层(§11,只进不出) |
+| ⑪ 传输 | 十格式清单导入 | 排序页「导入清单」浮层(§11,只进不出) |
 | | 复制当前排序 | 排序页「复制排序」按钮 |
-| | ~~八格式导出/rentry 清单~~ | **不做**(自洽);rentry **日志**上传留诊断页 |
+| | ~~十格式导出/rentry 清单~~ | **不做**(自洽);rentry **日志**上传留诊断页 |
 | | 模组 zip 导出/导入 | 模组页详情「导出 zip」/工坊 tab「导入模组 zip」 |
 | ⑬ 数据 | RC- 分享码导入 | 排序页「导入清单」浮层(`share_code.py` 已有解码) |
 | | ~~RC- 分享码生成~~ | **不做**(对外输出) |
@@ -512,7 +618,7 @@ roadmap 16 页清单 → 11 页定案。每行一个去处;11 个保留页(工�
 | 排序 | 启用列表 + 详情栏 + 工具侧栏(3,栏可关) | 拖拽 / 自动排序 / 保存 | 停用列表收成栏;AI 横幅有草稿才出现;diff/备份走浮层与页签 |
 | 模组 | 库存矩阵 + 右侧详情(2)+ tab 行 | 搜索 / 残留扫描 / 导入 zip | 工坊/合集进 tab;用户数据表单在详情下半(滚动允许在右栏内) |
 | 规则 | 来源导航 + 规则列表(2)+ 编辑器(条件显示) | 新建 / 编辑 / 删除 | 冲突面板进浮层;社区条目详情进浮层 |
-| 诊断 | 页签行 + 当前页签列表(2) | 级别筛选 / 搜索 / 实时开关 | 5 页签分摊;归因统计是页签不是首屏 |
+| 诊断 | 页签行 + 当前页签列表(2) | 级别筛选 / 搜索 / 实时开关 | 7 页签分摊;归因统计是页签不是首屏 |
 | 更新 | 页签行 + 结果列表(2) | 立即检查 / 工坊检查 / 加载库 | 3 页签分摊 |
 | 补全 | 缺失依赖表 + Git 来源(2) | 分析 / 安装 / 加载社区库 | DB 家族管理折叠区;构建器待办不入首屏 |
 | 贴图优化 | 统计卡 + 模组勾选列表(2) | 刷新 / 处理选中 | 选项面板右置;结果日志折叠 |

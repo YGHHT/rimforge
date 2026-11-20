@@ -248,7 +248,7 @@ async function ignore(plan) {
 
 async function adopt(plan) {
   const res = await modStore.adoptPlanConstraints(plan.plan_id)
-  if (res?.ok) adoptMessage.value = `已采纳 ${res.applied} 条进用户规则(可在规则页查看)`
+  if (res?.ok) adoptMessage.value = `已采纳 ${res.applied} 条进用户规则(可在排序页右栏「规则」页签查看)`
   else if (res?.error) toast.error(res.error.message || res.error.code)
 }
 </script>

@@ -1,7 +1,9 @@
 # RimForge 路线图
 
-MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三个参考项目的功能全集，
-并以 MCP 工具层作为外部 AI 的唯一业务入口（不内置 LLM）。
+MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收参考项目的功能全集，
+并以 MCP 工具层作为外部 AI 的唯一业务入口（不内置 LLM）。主参考仍是
+RimCrow / RimSort / BetterModSort；RimModManager / RimStack 作为补充参考（仅行为、
+格式与交互语义，不拷源码）。
 
 > **页面清单以 `pages-spec.md` 为准（11 页）**；下方「页面清单（16 页）」与批次
 > B–F 中的 16 页表述为历史记录，保留审计线索，**不再执行**。
@@ -11,8 +13,15 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 | 项目 | 许可 | 策略 |
 | --- | --- | --- |
 | RimCrow | MIT | 主蓝图，可直接移植代码（保留版权声明） |
-| RimSort | GPL-3.0 | 仅行为与格式参考，禁止拷贝源码 |
+| RimSort | GPL-3.0 | 行为与格式参考；图标资产与特定行为**经项目方授权复用**（2026-11，取用清单登记于 THIRD_PARTY_NOTICES，授权原件存 docs/licenses/） |
 | BetterModSort | Apache-2.0 | 移植错误归因等纯逻辑，注明出处 |
+| RimModManager | GPL-3.0 | 仅行为参考（跨平台检测、网络韧性、单实例等） |
+| SJMCL | GPL-3.0 + EXTRA | 仅行为参考（多源下载回退、deeplink 对外协作、实例资源总览）；EXTRA 改名条款对我们无约束（不拷码不改名） |
+| RimStack | GPL-3.0 | 仅行为/交互语义参考（DLL 内省、贴图冲突、键盘选择） |
+
+> 授权复用的边界：仅限授权范围内（当前 = 图标资产 + THIRD_PARTY_NOTICES
+> 已登记的行为语义）；GPL 源码级复制仍不进行——若未来需要，整个项目须
+> 随之改为 GPL-3.0（仓库根添加 LICENSE 并同步 README）。
 
 数据格式（Community Rules DB、ModsConfig.xml、RC- 分享码、ACF/VDF）不受版权保护，可直接兼容。
 
@@ -53,15 +62,17 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
   AI 写面唯一 = `submit_load_order` 产草稿；preview/apply/rollback/规则写移交 UI。
 - 工具面：`get_sort_brief`（R11）与 `get_texture_status` 已上线（2026-11 增量接入）；`get_error_summary`（DLL 归因 + 错误历史）、
   `get_rules_db_status`、`get_mod_user_data` / `get_group_mods` 已上线；
+  新增读工具 `get_harmony_report` / `get_mod_categories` / `get_texture_conflicts`（补充参考接入）；
   `add_user_rules` / `remove_user_rules` 由 UI 规则编辑器与草稿「采纳为规则」承接。
-- 配对四步：启动 MCP → 匿名只读 → 签发 key → `rimforge mcp-config` 接入客户端。
+- 配对四步：启动 MCP → 匿名只读 → 签发 key → `rimforge mcp-config --key rfk_...` 接入客户端；
+  各客户端密钥写法与完整 JSON 见 `docs/mcp-client-setup.md`。
 
 ## 页面清单（16 页）
 
 | # | 页面 | 组 | 要点 |
 | --- | --- | --- | --- |
 | 1 | 工作台 | 管理 | 库矩阵（来源分列）+ 时间线 + 统计卡 |
-| 2 | 排序 | 管理 | 三栏：详情缩略图 / 停用列表 / 活跃列表；diff 条 + 快照抽屉 |
+| 2 | 排序 | 管理 | 三栏：详情原图预览（点击放大）/ 停用列表 / 活跃列表；diff 条 + 快照抽屉 |
 | 3 | 模组 | 管理 | 分组树 + 五视图（全部/停用/重复/缺失/缺属性）+ 详情（描述/依赖图/Mod 设置） |
 | 4 | 规则 | 管理 | 三层规则编辑器 + 冲突面板 |
 | 5 | 诊断 | 维护 | 游戏日志（实时）/ 应用日志 / 错误聚类 + AI 侧栏 |
@@ -70,7 +81,7 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 | 8 | 补全 | 维护 | 缺失依赖清单 + Use-This-Instead + 外部 DB 四模式 + 工坊 DB 构建器（compare/merge/build） |
 | 9 | 残留清理 | 维护 | 孤儿目录 / 重复包名 / 共存版本 + 确认清理 |
 | 10 | 贴图优化 | 维护 | DDS/ZSTD 完整管线（todds 自动下载 + 分桶 + 缩放回退 + 清理/历史，RimCrow 移植） |
-| 11 | 传输 | 数据 | 六格式导入导出（ModList.xml/RimPy XML/RimSort JSON/Workshop ID/纯文本/RC-） |
+| 11 | 传输 | 数据 | 七格式导入导出 + `.rws` 存档导入（ModList.xml/RimWorld .rml/RimPy XML/RimSort JSON/Workshop ID/纯文本/RC-） |
 | 12 | 文件搜索 | 数据 | 内容搜索工作台 |
 | 13 | 数据 | 数据 | RC- 分享码 / ModsConfig / 目录快捷打开 |
 | 14 | 工具 | 系统 | MCP 设置 / 规则库管理 / 外部工具 / ignore 编辑器 |
@@ -86,7 +97,7 @@ MCP-first 的 RimWorld 模组管理器。目标：以行为复刻方式吸收三
 - **D 维护页 + MCP 闭环**：DLL 归因（Assemblies 索引）+ 错误历史、add_user_rules/remove_user_rules、
   诊断（含应用日志 tab）/ AI 控制台 / 更新页（本地版本检测）。✅
   （watchdog 实时 tail 与 since_token 增量读取当时顺延，已在批次 G 落地）
-- **E 功能页**：文件搜索 / 残留清理 / 传输（六格式）/ 数据 + 工具（规则库管理卡）。✅
+- **E 功能页**：文件搜索 / 残留清理 / 传输（十格式导入）/ 数据 + 工具（规则库管理卡）。✅
 - **F 重后端 + 收尾**：贴图优化 / 补全 / 设置多 tab / 引导；全量回归（44 测试/ruff/mypy/build 全绿）。✅
 
 ## 批次 H–K（排序域 R1–R15）✅
@@ -149,3 +160,31 @@ UI 定稿后再做）。条目出处与验收见 `mcp-sort-transfer.md` §3/§5/
   `get_alias_brief` / `submit_alias_draft` 产草稿，UI 审阅应用，见 mcp-sort-transfer §9.5）。
 - RimCrow 翻译覆盖语言包：已接入（2026-11，识别 + 归属 + 排序贴边 + MCP 读工具；
   语言包本体即 RimWorld 翻译覆盖机制，rimforge 不做安装/替换文件操作）。
+
+## 补充参考接入状态（2026-11）
+
+| 来源 | 能力 | 状态 | 落点 |
+| --- | --- | --- | --- |
+| RimStack | DLL/Harmony 补丁内省 | ✅ | `services/harmony_scan.py`（dnfile 只读解析；诊断「Harmony 内省」；推断规则手动应用，DYNAMIC 最低权重） |
+| RimStack | 贴图冲突对比 | ✅ | `services/texture_conflicts.py`；贴图页「贴图冲突」只读清单 + 缩略图预览 |
+| RimStack | 二分找坏模组 | ✅ | 诊断「找坏模组」；半量启停 + 快照，结束/取消恢复原列表 |
+| RimStack | 模组自动分类 | ✅ | `services/mod_categories.py`；模组页分类筛选 + 卡片徽标 |
+| RimStack | 实时文件监听 | ✅ | `watch_state` + App 3 秒 mtime 哨兵；排序页外部变化横幅（提示，不强推） |
+| RimCrow | Interlock 联锁 | ✅ | `services/interlocks.py` + sorter 后处理 + 排序页「联锁」页签/创建/解除；多选整组拖动 |
+| RimSort | 多选拖拽 | ✅ | 排序页拖选中行整组移动；跨启用/停用按块插入 |
+| RimModManager | 通用游戏路径检测 | ✅ | `game_paths.py`：Windows/Linux/macOS Steam、Proton compatdata、Flatpak、GOG、Lutris、Heroic、Bottles 常见路径 |
+| RimModManager | 单实例锁 + 网络韧性 | ✅ | `core/single_instance.py`（命名互斥/文件锁）+ `services/http_client.py`（重试/退避/Steam 3 秒限流） |
+| BetterModSort | 五类错误归因 | ✅ | 已在批次 D 全量移植，无缺口 |
+
+**补充参考边界（2026-11）**
+
+- Harmony 内省：`dnfile` 只读解析已装模组 DLL，不运行任何模组代码；只识别
+  `HarmonyPatch` 特性与方法名里的 prefix/postfix/transpiler/finalizer。推断规则只覆盖
+  “目标类型属于另一个已装模组”的情况，来源 `DYNAMIC`（最低非 builtin 权重），需在诊断页手动应用。
+- 二分找坏模组：每轮写 ModsConfig（开始快照），结束/取消恢复原列表；不处理启动器预启动参数。
+- 贴图冲突：只读同路径清单 + 缩略图，不自动选择胜者；覆盖 png/dds/jpg/jpeg。
+- 自动分类：按实际内容（Assemblies/Patches/Textures + 已知 loader 清单）启发式判断，
+  用户仍可用标签/分组覆盖；不是 RimStack 的完整内容模型。
+- 跨平台路径：Linux/macOS/Proton/Flatpak/GOG/Lutris/Heroic/Bottles 为常见路径 best-effort，
+  未在全部真机验证；Windows 仍以 Steam 注册表 + 默认路径为主。
+- 实时监听：3 秒 mtime 哨兵，只提示不强制 reload；深度目录变化依赖目录 mtime。

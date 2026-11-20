@@ -36,6 +36,8 @@ $uv = Find-Tool 'uv' @(
     (Join-Path $env:USERPROFILE '.cargo\bin\uv.exe')
 )
 $iscc = Find-Tool 'iscc' @(
+    'D:\app\I7\Inno Setup 7\ISCC.exe',
+    'D:\app\I7\ISCC.exe',
     'D:\SDK\I7\Inno Setup 7\ISCC.exe',
     'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
     'C:\Program Files\Inno Setup 6\ISCC.exe',

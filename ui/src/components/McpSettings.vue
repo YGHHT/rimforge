@@ -2,7 +2,7 @@
   <div class="space-y-4">
     <!-- 服务开关 -->
     <section class="rounded-md border border-border-base bg-bg-muted p-3">
-      <h4 class="mb-2 text-xs font-bold text-text-dim">MCP 服务</h4>
+      <h4 class="mb-2 text-xs font-bold text-text-dim">MCP HTTP 服务</h4>
       <div class="flex items-center gap-3">
         <button
           type="button"
@@ -12,7 +12,7 @@
             : 'bg-accent-success text-on-accent-success hover:bg-accent-success/90'"
           @click="toggleService"
         >
-          {{ running ? '停止服务' : '启动服务' }}
+          {{ running ? '停止 HTTP 服务' : '启动 HTTP 服务' }}
         </button>
         <label class="flex items-center gap-2 text-xs text-text-dim">
           端口
@@ -26,10 +26,29 @@
           />
         </label>
         <span class="text-xs" :class="running ? 'text-accent-success' : 'text-text-subtle'">
-          {{ running ? `运行中 · http://127.0.0.1:${port}/mcp` : '未运行' }}
+          {{ running ? `运行中 · http://127.0.0.1:${port}/mcp` : 'HTTP 未启动' }}
         </span>
       </div>
-      <p class="mt-2 text-[0.65rem] text-text-subtle">仅绑定 127.0.0.1；未创建任何密钥时允许匿名只读，创建密钥后必须携带密钥访问。</p>
+      <p class="mt-2 text-[0.65rem] text-text-subtle">仅绑定 127.0.0.1；未创建任何密钥时允许匿名只读，创建密钥后必须携带密钥访问。stdio 客户端由 Claude Desktop 等直接拉起，不受这个 HTTP 开关影响。</p>
+      <div class="mt-2 flex flex-wrap items-center gap-2 rounded bg-bg-inset px-2 py-1 text-[0.65rem]">
+        <span class="font-bold text-text-subtle">stdio</span>
+        <span :class="stdioClients.length ? 'text-accent-success' : 'text-text-subtle'">
+          {{ stdioClients.length ? `${stdioClients.length} 个客户端已连接` : '未连接' }}
+        </span>
+        <span v-if="stdioClients.length" class="text-text-subtle">
+          PID {{ stdioClients.map((item) => item.pid).join(', ') }} · 最近活动 {{ formatTime(stdioClients[0].last_seen) }}
+        </span>
+        <span v-if="stdioClients.length" class="ml-auto text-text-subtle">累计调用 {{ modStore.mcp.stdio_calls || 0 }}</span>
+      </div>
+      <div class="mt-1 w-fit">
+        <CommonSwitch
+          v-model="stopStdioOnExit"
+          mini
+          label="退出 RimForge 时结束后台 stdio 进程"
+          title="关闭 RimForge 主窗口时，结束本安装目录启动的 RimForge.exe serve-mcp 进程"
+          @update:model-value="saveStopStdio"
+        />
+      </div>
     </section>
 
     <!-- 密钥管理 -->
@@ -90,16 +109,50 @@
 
     <!-- 客户端配置片段 -->
     <section class="rounded-md border border-border-base bg-bg-muted p-3">
-      <h4 class="mb-2 text-xs font-bold text-text-dim">客户端配置</h4>
+      <div class="mb-2 flex flex-wrap items-center gap-2">
+        <h4 class="text-xs font-bold text-text-dim">客户端配置</h4>
+        <span class="text-[0.6rem] text-text-subtle">密钥只用于本机生成片段，不写盘</span>
+      </div>
+      <div class="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border-base bg-bg-inset p-2">
+        <label for="mcp-config-key" class="text-[0.65rem] text-text-subtle">客户端密钥</label>
+        <input
+          id="mcp-config-key"
+          v-model="configKey"
+          type="text"
+          placeholder="rfk_…（新建密钥后自动填入）"
+          class="min-w-0 flex-1 rounded-md border border-border-base bg-bg-deep px-2 py-1 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+        />
+        <button
+          v-if="createdKey && configKey !== createdKey"
+          type="button"
+          class="rounded bg-bg-muted px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover"
+          @click="configKey = createdKey"
+        >用刚创建的密钥</button>
+        <button
+          v-if="configKey"
+          type="button"
+          class="rounded px-2 py-1 text-[0.65rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+          @click="configKey = ''"
+        >清空</button>
+      </div>
+      <p v-if="!configKey" class="mb-2 text-[0.6rem] leading-4 text-accent-warn">
+        还没填密钥：片段里是 rfk_… 占位符。创建密钥后会自动填入；也可以把已有的 rfk_ 密钥粘进来。
+      </p>
       <div class="space-y-2">
         <div v-for="client in snippets" :key="client.name" class="rounded-md border border-border-base bg-bg-inset p-2">
-          <div class="mb-1 flex items-center">
+          <div class="mb-1 flex flex-wrap items-center gap-2">
             <span class="text-xs font-bold text-text-dim">{{ client.name }}</span>
-            <button type="button" class="ml-auto text-[0.65rem] text-accent-cool underline" @click="copy(client.json)">复制</button>
+            <span v-if="client.hint" class="text-[0.6rem] text-text-subtle">{{ client.hint }}</span>
+            <button type="button" class="ml-auto text-[0.65rem] text-accent-cool underline" @click="copy(client.text)">复制</button>
           </div>
-          <pre class="overflow-x-auto text-[0.65rem] leading-4 text-text-dim">{{ client.json }}</pre>
+          <pre class="overflow-x-auto text-[0.65rem] leading-4 text-text-dim">{{ client.text }}</pre>
+          <p v-if="client.note" class="mt-1 text-[0.6rem] leading-4 text-text-subtle">{{ client.note }}</p>
         </div>
       </div>
+      <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">
+        HTTP 统一用请求头 <code class="font-mono">Authorization: Bearer rfk_…</code>；密钥丢失只能吊销后重建。
+        每个客户端改完配置都要重启或重连。
+      </p>
     </section>
 
     <!-- 审计 -->
@@ -139,26 +192,37 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useConfirmStore } from '../stores/confirm'
+import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
+import CommonSwitch from './CommonSwitch.vue'
 
 const modStore = useModStore()
 const confirm = useConfirmStore()
 
 const port = ref(18971)
 const createdKey = ref('')
+const configKey = ref('')
+const launch = ref({ command: 'RimForge.exe', args: ['serve-mcp'] })
 const newKeyName = ref('')
 const newKeyScope = ref('read')
+const stopStdioOnExit = ref(true)
 
 // 吊销倒计时：每秒跳动，归零后刷新列表（后端在这次访问里物理删除过期密钥）
 const nowTick = ref(0)
 let tickTimer = null
+let statusTimer = null
 let refreshingExpired = false
 
 onMounted(async () => {
   await modStore.mcpRefreshStatus()
+  await modStore.loadSettings()
+  stopStdioOnExit.value = modStore.settings?.stop_stdio_on_exit !== false
   port.value = modStore.mcp.port || 18971
+  const info = await call('mcp_client_launch')
+  if (info?.command) launch.value = info
   await modStore.mcpListKeys()
   await modStore.getAudit()
+  statusTimer = setInterval(() => void modStore.mcpRefreshStatus(), 3000)
   tickTimer = setInterval(() => {
     nowTick.value = Math.floor(Date.now() / 1000)
     void maybeRefreshExpired()
@@ -167,6 +231,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (tickTimer) clearInterval(tickTimer)
+  if (statusTimer) clearInterval(statusTimer)
 })
 
 const REVOKED_TTL_SECONDS = 60
@@ -191,26 +256,84 @@ async function maybeRefreshExpired() {
 }
 
 const running = computed(() => !!modStore.mcp.running)
+const stdioClients = computed(() => modStore.mcp.stdio_clients || [])
 const keys = computed(() => modStore.mcpKeys)
+
+const authHeader = computed(() => `Bearer ${configKey.value.trim() || 'rfk_...'}`)
+const httpUrl = computed(() => `http://127.0.0.1:${port.value}/mcp`)
 
 const snippets = computed(() => [
   {
     name: 'Claude Desktop（stdio）',
-    json: JSON.stringify({ mcpServers: { rimforge: { command: 'RimForge.exe', args: ['serve-mcp'] } } }, null, 2),
-  },
-  {
-    name: 'Cursor / Cherry Studio / VS Code（HTTP）',
-    json: JSON.stringify(
-      { mcpServers: { rimforge: { type: 'streamable-http', url: `http://127.0.0.1:${port.value}/mcp` } } },
+    hint: '不需要 HTTP 密钥',
+    text: JSON.stringify(
+      { mcpServers: { rimforge: { command: launch.value.command, args: launch.value.args } } },
       null,
       2
     ),
+    note: 'stdio 直接拉起本机进程；如需密钥校验，在 args 末尾加 "--key" 和 rfk_ 密钥，但 stdio 只授只读 scope。',
+  },
+  {
+    name: 'Cursor（HTTP）',
+    hint: '~/.cursor/mcp.json',
+    text: JSON.stringify(
+      { mcpServers: { rimforge: { url: httpUrl.value, headers: { Authorization: authHeader.value } } } },
+      null,
+      2
+    ),
+    note: 'Cursor 的 url 走 Streamable HTTP；headers 必须原样保留。',
+  },
+  {
+    name: 'Cherry Studio（HTTP）',
+    hint: '新建 MCP 服务器 → JSON',
+    text: JSON.stringify(
+      {
+        mcpServers: {
+          rimforge: {
+            type: 'streamableHttp',
+            url: httpUrl.value,
+            headers: { Authorization: authHeader.value },
+          },
+        },
+      },
+      null,
+      2
+    ),
+    note: '类型必须是 streamableHttp；整段贴进 JSON 模式即可。',
+  },
+  {
+    name: 'VS Code（HTTP）',
+    hint: '.vscode/mcp.json',
+    text: JSON.stringify(
+      {
+        servers: {
+          rimforge: {
+            type: 'http',
+            url: httpUrl.value,
+            headers: { Authorization: authHeader.value },
+          },
+        },
+      },
+      null,
+      2
+    ),
+    note: 'VS Code 用 servers 而不是 mcpServers，type 是 http。',
+  },
+  {
+    name: 'Claude Code（HTTP）',
+    hint: '终端一行命令',
+    text: `claude mcp add --transport http rimforge ${httpUrl.value} --header "Authorization: ${authHeader.value}"`,
+    note: '如果本机没有 claude 命令，先安装 Claude Code 再执行。',
   },
 ])
 
 async function toggleService() {
   if (running.value) await modStore.mcpStop()
   else await modStore.mcpStart(port.value)
+}
+
+async function saveStopStdio() {
+  await modStore.saveSetting('stop_stdio_on_exit', stopStdioOnExit.value)
 }
 
 async function createKey() {
@@ -222,6 +345,7 @@ async function createKey() {
   const res = await modStore.mcpCreateKey(name, newKeyScope.value)
   if (res?.ok) {
     createdKey.value = res.plaintext
+    configKey.value = res.plaintext
     newKeyName.value = ''
   }
 }

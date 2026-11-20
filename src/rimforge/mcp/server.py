@@ -145,11 +145,12 @@ def build_server(
 async def run_stdio(
     registry: ToolRegistry,
     granted_scopes: frozenset[ToolScope] | None = None,
+    audit_hook: Any = None,
 ) -> None:
     """Serve MCP over stdio."""
     from mcp.server.stdio import stdio_server
 
-    server = build_server(registry, granted_scopes)
+    server = build_server(registry, granted_scopes, audit_hook)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 

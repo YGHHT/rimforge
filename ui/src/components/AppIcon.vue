@@ -1,77 +1,138 @@
 <template>
+  <!-- 品牌类实心 logo(lucide 没有,保留本地 fill 路径) -->
   <svg
+    v-if="brandPaths"
     xmlns="http://www.w3.org/2000/svg"
     viewBox="0 0 24 24"
-    :fill="isFill ? 'currentColor' : 'none'"
-    :stroke="isFill ? 'none' : 'currentColor'"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
+    fill="currentColor"
+    stroke="none"
     aria-hidden="true"
     :width="size"
     :height="size"
     class="shrink-0"
   >
-    <path v-for="(d, i) in paths" :key="i" :d="d" />
+    <path v-for="(d, i) in brandPaths" :key="i" :d="d" />
   </svg>
+  <!-- lucide-vue-next(ISC):统一描边图标,继承文字色 -->
+  <component
+    :is="icon"
+    v-else
+    :size="typeof size === 'number' ? size : Number(size) || 15"
+    :stroke-width="2"
+    aria-hidden="true"
+    class="shrink-0"
+  />
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import {
+  Activity,
+  ArrowDownWideNarrow,
+  ArrowUpDown,
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleHelp,
+  CircleX,
+  Clock,
+  Columns2,
+  Compass,
+  Command,
+  Copy,
+  Database,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Filter,
+  Folder,
+  FolderOpen,
+  History,
+  Image as ImageIcon,
+  Languages,
+  Layers,
+  LayoutGrid,
+  Package,
+  Pin,
+  Play,
+  Plus,
+  Plug,
+  Pencil,
+  RotateCcw,
+  RotateCw,
+  Save,
+  Scan,
+  Search,
+  Settings,
+  Star,
+  Scale,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  Users,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-vue-next'
 
-// lucide 风格描边图标：24×24 viewBox，stroke-width 2，与任意文字色对齐
+// RimForge 语义名 → lucide 组件;缺失名称兜底为 Package(原 box 兜底语义)
 const ICONS = {
-  grid: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M14 14h7v7h-7z', 'M3 14h7v7H3z'],
-  sort: ['M3 6h13', 'M3 12h9', 'M3 18h5', 'M17 8v10', 'M17 18l4-4', 'M17 18l-4-4'],
-  box: ['M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z', 'M3.3 7 12 12l8.7-5', 'M12 22V12'],
-  scale: ['M12 3v18', 'M5 7l7-4 7 4', 'M5 7l-3 6a3.5 3.5 0 0 0 6 0z', 'M19 7l-3 6a3.5 3.5 0 0 0 6 0z'],
-  activity: ['M22 12h-4l-3 9L9 3l-3 9H2'],
-  refresh: ['M21 12a9 9 0 1 1-2.64-6.36', 'M21 3v6h-6'],
-  plug: ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z'],
-  trash: ['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M10 11v6', 'M14 11v6'],
-  image: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z', 'M21 15l-5-5L5 21'],
-  arrows: ['M7 3v18', 'M3 7l4-4 4 4', 'M17 21V3', 'M13 17l4 4 4-4'],
-  search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.35-4.35'],
-  database: ['M12 8c4.97 0 9-1.34 9-3s-4.03-3-9-3-9 1.34-9 3 4.03 3 9 3z', 'M21 12c0 1.66-4.03 3-9 3s-9-1.34-9-3', 'M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5'],
-  wrench: ['M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'],
-  settings: ['M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
-  compass: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M16.24 7.76l-2.12 6.36-6.36 2.12 2.12-6.36z'],
-  bot: ['M12 8V4H8', 'M4 8h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z', 'M9 14h.01', 'M15 14h.01'],
-  play: ['M6 3l14 9-14 9z'],
-  help: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3', 'M12 17h.01'],
-  command: ['M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z'],
-  chevron: ['M6 9l6 6 6-6'],
-  check: ['M20 6L9 17l-5-5'],
-  x: ['M18 6L6 18', 'M6 6l12 12'],
-  alert: ['M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', 'M12 9v4', 'M12 17h.01'],
-  'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 8v4', 'M12 16h.01'],
-  'x-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'm15 9-6 6', 'm9 9 6 6'],
-  copy: ['M8 4h10a2 2 0 0 1 2 2v10', 'M4 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z'],
-  plus: ['M5 12h14', 'M12 5v14'],
-  folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
-  eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
-  clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
-  zap: ['M13 2L3 14h9l-1 8 10-12h-9l1-8z'],
-  pin: ['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'],
-  users: ['M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2', 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M23 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'],
-  save: ['M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7', 'M7 3v4a1 1 0 0 0 1 1h7'],
-  download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3'],
-  upload: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm17 8-5-5-5 5', 'M12 3v12'],
-  pencil: ['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z', 'm15 5 4 4'],
-  filter: ['M22 3H2l8 9.46V19l4 2v-8.54z'],
-  'external-link': ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
-  'chevron-right': ['m9 18 6-6-6-6'],
-  'folder-open': ['m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2'],
-  history: ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5', 'M12 7v5l4 2'],
-  undo: ['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8', 'M3 3v5h5'],
-  columns: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M12 3v18'],
-  scan: ['M3 7V5a2 2 0 0 1 2-2h2', 'M17 3h2a2 2 0 0 1 2 2v2', 'M21 17v2a2 2 0 0 1-2 2h-2', 'M7 21H5a2 2 0 0 1-2-2v-2', 'M7 12h10'],
-  languages: ['m5 8 6 6', 'm4 14 6-6 2-3', 'M2 5h12', 'M7 2h1', 'm22 22-5-10-5 10', 'M14 18h6'],
-  star: ['M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.11a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z'],
+  grid: LayoutGrid,
+  sort: ArrowDownWideNarrow,
+  box: Package,
+  scale: Scale,
+  activity: Activity,
+  refresh: RotateCw,
+  plug: Plug,
+  trash: Trash2,
+  image: ImageIcon,
+  arrows: ArrowUpDown,
+  search: Search,
+  database: Database,
+  wrench: Wrench,
+  settings: Settings,
+  compass: Compass,
+  bot: Bot,
+  play: Play,
+  help: CircleHelp,
+  command: Command,
+  chevron: ChevronDown,
+  check: Check,
+  x: X,
+  alert: TriangleAlert,
+  'alert-circle': CircleAlert,
+  'x-circle': CircleX,
+  copy: Copy,
+  plus: Plus,
+  folder: Folder,
+  eye: Eye,
+  'eye-off': EyeOff,
+  clock: Clock,
+  zap: Zap,
+  pin: Pin,
+  users: Users,
+  save: Save,
+  download: Download,
+  upload: Upload,
+  pencil: Pencil,
+  filter: Filter,
+  'external-link': ExternalLink,
+  'chevron-right': ChevronRight,
+  'folder-open': FolderOpen,
+  history: History,
+  undo: RotateCcw,
+  columns: Columns2,
+  scan: Scan,
+  languages: Languages,
+  layers: Layers,
+  star: Star,
 }
 
-// 品牌类实心图标:fill 渲染(Steam 官方 logo 等单色 fill 路径)
 const FILL_ICONS = {
+  // Steam 官方 logo 单色 fill 路径
   steam: ['M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z'],
 }
 
@@ -80,6 +141,6 @@ const props = defineProps({
   size: { type: [Number, String], default: 15 },
 })
 
-const paths = computed(() => FILL_ICONS[props.name] || ICONS[props.name] || ICONS.box)
-const isFill = computed(() => props.name in FILL_ICONS)
+const brandPaths = computed(() => FILL_ICONS[props.name])
+const icon = computed(() => ICONS[props.name] || Package)
 </script>

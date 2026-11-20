@@ -56,7 +56,7 @@
       </div>
     </div>
 
-    <!-- 数据库:五行状态表(社区规则库 + 四外部 DB);管理家在补全页,本页只看状态 -->
+    <!-- 数据库:五行状态表(社区规则库 + 四外部 DB);管理家在设置页「数据库」,本页只看状态 -->
     <div v-else class="flex-1 overflow-y-auto p-4">
       <div class="mx-auto w-full max-w-2xl divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
         <div class="flex items-center gap-2 px-3 py-2.5">
@@ -64,8 +64,8 @@
             <p class="truncate text-xs font-bold text-text-main">社区规则库</p>
             <p class="truncate text-[0.6rem] text-text-subtle">{{ rulesDbText }}</p>
           </div>
-          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] font-bold hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('rules')"><AppIcon name="chevron-right" :size="11" />去规则页</button>
-          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('supplement')"><AppIcon name="chevron-right" :size="11" />去补全页配置</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] font-bold hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('sorting', { sidebarTab: 'rules' })"><AppIcon name="chevron-right" :size="11" />去排序页规则页签</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('settings', { tab: 'databases' })"><AppIcon name="chevron-right" :size="11" />去设置页配置</button>
         </div>
         <div v-for="row in dbRows" :key="row.name" class="flex items-center gap-2 px-3 py-2.5">
           <div class="min-w-0 flex-1">
@@ -84,7 +84,7 @@
             :disabled="utiLoading"
             @click="loadUti"
           ><span class="flex items-center gap-1"><AppIcon name="refresh" :size="11" />{{ utiLoading ? '加载中…' : '重试' }}</span></button>
-          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('supplement')"><AppIcon name="chevron-right" :size="11" />去补全页配置</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('settings', { tab: 'databases' })"><AppIcon name="chevron-right" :size="11" />去设置页配置</button>
         </div>
       </div>
     </div>

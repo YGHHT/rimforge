@@ -56,11 +56,87 @@ class RulesDbService:
     """Download / parse / serve the external community rules database."""
 
     def __init__(self, data_root: Path, url: str = DEFAULT_RULES_URL) -> None:
-        self.url = url
+        self.default_url = url
+        self._config_path = data_root / "db_sources.json"
         self._dir = data_root / DB_DIR_NAME / RULES_DIR_NAME
         self._rules_path = self._dir / RULES_FILE
         self._meta_path = self._dir / META_FILE
         self._cache: dict[str, list[ModRule]] | None = None
+        # 来源四模式(对齐 ExternalZipDb):none/github/url/local,配置并入 db_sources.json
+        self.mode = "url"
+        self.url = url
+        self.repo = ""
+        self.local_path = ""
+        self.fallbacks: list[str] | None = None
+        self.apply_source()
+
+    def configure(self, mode: str, url: str = "", repo: str = "", local_path: str = "", fallbacks: list[str] | None = None) -> dict[str, Any]:
+        """保存社区规则库来源;配置与外部 DB 同文件(db_sources.json),键 = community_rules。"""
+        if mode not in ("none", "github", "url", "local"):
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"未知来源模式: {mode}")
+        try:
+            configs = json.loads(self._config_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            configs = {}
+        if not isinstance(configs, dict):
+            configs = {}
+        entry: dict[str, Any] = {"mode": mode, "url": url.strip(), "repo": repo.strip(), "local": local_path.strip()}
+        if fallbacks is not None:
+            entry["fallbacks"] = [str(f).strip() for f in fallbacks if str(f).strip()]
+        configs["community_rules"] = entry
+        self._config_path.parent.mkdir(parents=True, exist_ok=True)
+        self._config_path.write_text(json.dumps(configs, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.apply_source()
+
+    def apply_source(self) -> dict[str, Any]:
+        try:
+            configs = json.loads(self._config_path.read_text(encoding="utf-8"))
+            config = configs.get("community_rules") if isinstance(configs, dict) else None
+        except (OSError, ValueError):
+            config = None
+        config = config if isinstance(config, dict) else {}
+        self.mode = str(config.get("mode") or "url")
+        self.url = str(config.get("url") or "").strip() or self.default_url
+        self.repo = str(config.get("repo") or "").strip()
+        self.local_path = str(config.get("local") or "").strip()
+        self.fallbacks = config.get("fallbacks") if isinstance(config.get("fallbacks"), list) else None
+        if self.mode == "github" and self.repo:
+            owner, _, repo = self.repo.partition("/")
+            self.url = f"https://github.com/{owner}/{repo}/archive/refs/heads/main.zip"
+        return {"name": "community_rules", "mode": self.mode, "url": self.url, "repo": self.repo, "local": self.local_path}
+
+    def _resolve_fallbacks(self) -> list[str]:
+        raw = self.fallbacks if self.fallbacks is not None else [
+            f"https://ghfast.top/{self.url}",
+            f"https://gh-proxy.com/{self.url}",
+        ]
+        out: list[str] = []
+        for entry in raw:
+            entry = str(entry).strip()
+            if not entry:
+                continue
+            if "{url}" in entry:
+                out.append(entry.replace("{url}", self.url))
+            elif entry.endswith("/"):
+                out.append(entry + self.url)
+            else:
+                out.append(entry)
+        return [url for url in out if url and url != self.url]
+
+    def _local_payload(self) -> dict[str, object]:
+        """本地来源:.json 直读(communityRules 文档);.zip 走 _extract_rules。"""
+        path = Path(self.local_path)
+        if not path.exists():
+            raise RimForgeError(ErrorCode.NOT_FOUND, f"本地文件不存在: {path}")
+        if path.suffix.lower() == ".json":
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise RimForgeError(ErrorCode.IO_ERROR, f"community rules 本地 JSON 无效: {exc}") from exc
+            if isinstance(parsed, dict) and ("rules" in parsed or self._looks_like_rules(parsed)):
+                return parsed
+            raise RimForgeError(ErrorCode.IO_ERROR, "community rules: 本地 JSON 不是规则文档")
+        return self._extract_rules(path.read_bytes())
 
     # ---- queries ----
 
@@ -108,15 +184,31 @@ class RulesDbService:
     # ---- mutation ----
 
     def update(self, *, timeout: float = 30.0) -> dict[str, Any]:
-        """Download and install the DB; returns a public status payload."""
-        try:
-            with urllib.request.urlopen(self.url, timeout=timeout) as response:
-                data = response.read()
-        except (OSError, ValueError) as exc:
-            raise RimForgeError(
-                ErrorCode.IO_ERROR, f"community rules download failed: {exc}"
-            ) from exc
-        payload = self._extract_rules(data)
+        """按来源配置安装;返回公开状态 payload。
+
+        多源下载回退(SJMCL fallbackUrls 语义):主源 + 内置 GitHub 镜像逐个尝试;
+        local 模式 .json 直读 / .zip 解包;none = 停用。
+        """
+        if self.mode == "none":
+            raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "社区规则库来源为 none(已停用),先在设置页应用其他模式")
+        if self.mode == "local":
+            payload = self._local_payload()
+        else:
+            data: bytes | None = None
+            last_error: Exception | None = None
+            for url in [self.url, *self._resolve_fallbacks()]:
+                try:
+                    with urllib.request.urlopen(url, timeout=timeout) as response:
+                        data = response.read()
+                    self.url = url
+                    break
+                except (OSError, ValueError) as exc:
+                    last_error = exc
+            if data is None:
+                raise RimForgeError(
+                    ErrorCode.IO_ERROR, f"community rules download failed({len(self._resolve_fallbacks()) + 1} sources): {last_error}"
+                )
+            payload = self._extract_rules(data)
         parsed = self._install(payload)
         return self.status().to_public() | {"entries_parsed": len(parsed)}
 

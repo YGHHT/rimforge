@@ -9,7 +9,7 @@
         title="todds 是 DDS 编码引擎,首次使用需下载(仅 Windows)"
       >
         <AppIcon :name="toddsState.installed ? 'check' : 'download'" :size="11" />
-        todds {{ todddsState.installed ? todddsState.version || '已就绪' : '未下载' }}
+        todds {{ toddsState.installed ? toddsState.version || '已就绪' : '未下载' }}
       </span>
       <button
         v-if="!toddsState.installed"
@@ -102,9 +102,73 @@
       </div>
     </div>
 
+    <div class="rounded-md border border-border-base bg-bg-surface p-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-bold">贴图冲突</span>
+        <span class="text-[0.6rem] text-text-subtle">两个已启用模组在相同相对路径下都有贴图；上面的模组会被后面的覆盖，按需调整加载顺序</span>
+        <button
+          type="button"
+          class="ml-auto flex items-center gap-1 rounded bg-bg-muted px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover disabled:opacity-40"
+          :disabled="conflictsLoading"
+          @click="loadConflicts"
+        ><AppIcon name="scan" :size="11" />{{ conflictsLoading ? '扫描中…' : '扫描冲突' }}</button>
+      </div>
+      <p v-if="!conflicts.length" class="mt-2 text-[0.65rem] text-text-subtle">
+        尚未扫描，或没有同路径冲突。扫描会读取已启用模组的 Textures 目录，只读，不改文件。
+      </p>
+      <div v-else class="mt-2 space-y-2">
+        <div v-for="conflict in conflicts.slice(0, 30)" :key="conflict.rel_path" class="rounded-md border border-border-base bg-bg-muted p-2">
+          <p class="break-all font-mono text-[0.6rem] text-text-subtle">{{ conflict.rel_path }} · {{ conflict.count }} 个模组</p>
+          <div class="mt-1.5 flex flex-wrap gap-2">
+            <div v-for="mod in conflict.mods.slice(0, 4)" :key="mod.package_id" class="w-28">
+              <img
+                v-if="mod.preview"
+                :src="mod.preview"
+                class="h-24 w-28 rounded border border-border-base bg-bg-deep object-contain"
+                :alt="mod.name"
+                loading="lazy"
+              />
+              <div v-else class="flex h-24 w-28 items-center justify-center rounded border border-dashed border-border-base text-[0.55rem] text-text-subtle">无预览</div>
+              <p class="mt-0.5 truncate text-[0.6rem] text-text-dim" :title="mod.name">{{ mod.name }}</p>
+            </div>
+          </div>
+        </div>
+        <p v-if="conflicts.length > 30" class="text-[0.6rem] text-text-subtle">还有 {{ conflicts.length - 30 }} 组未显示。</p>
+      </div>
+    </div>
+
     <div class="flex min-h-0 flex-1 gap-1">
       <div class="flex min-w-0 flex-1 flex-col rounded-md border border-border-base bg-bg-surface">
-        <div class="border-b border-border-base px-3 py-2 text-[0.7rem] text-text-subtle">含贴图的模组(勾选后批量处理)</div>
+        <div class="flex items-center justify-between border-b border-border-base px-3 py-2 text-[0.7rem] text-text-subtle">
+          <span>含贴图的模组(勾选后批量处理)</span>
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold text-text-dim hover:bg-bg-hover disabled:opacity-40"
+              :disabled="!(metrics.items || []).length"
+              @click="selectAllItems"
+            ><AppIcon name="check" :size="10" />全选</button>
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold text-text-dim hover:bg-bg-hover disabled:opacity-40"
+              title="只勾选待处理与部分优化的模组"
+              :disabled="!(metrics.items || []).length"
+              @click="selectUnfinished"
+            ><AppIcon name="alert" :size="10" />未完成</button>
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold text-text-dim hover:bg-bg-hover disabled:opacity-40"
+              :disabled="!(metrics.items || []).length"
+              @click="invertSelection"
+            ><AppIcon name="arrows" :size="10" />反选</button>
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem] font-bold text-text-dim hover:bg-bg-hover disabled:opacity-40"
+              :disabled="!checked.length"
+              @click="checked = []"
+            ><AppIcon name="x" :size="10" />清空</button>
+          </div>
+        </div>
         <div class="flex-1 overflow-auto p-2">
           <label
             v-for="item in metrics.items || []"
@@ -211,8 +275,10 @@ const confirm = useConfirmStore()
 
 const metrics = ref({})
 const checked = ref([])
-const todddsState = ref({ installed: false, version: '', path: '' })
-const todddsDownloading = ref(false)
+const conflicts = ref([])
+const conflictsLoading = ref(false)
+const toddsState = ref({ installed: false, version: '', path: '' })
+const toddsDownloading = ref(false)
 const history = ref([])
 const task = reactive({ running: false, progress: 0, message: '', logs: [] })
 const autoBeforeLaunch = ref(false)
@@ -233,7 +299,7 @@ const scaleText = computed({
   },
 })
 
-const todddsWithText = computed(() => (todddsDownloading.value ? '下载中…' : '下载 todds'))
+const toddsWithText = computed(() => (toddsDownloading.value ? '下载中…' : '下载 todds'))
 
 const STATUS_TEXT = { done: '完成', failed: '失败', cancelled: '已取消', running: '运行中' }
 
@@ -249,6 +315,22 @@ function statusClass(status) {
       pending: 'text-text-subtle',
     }[status] || 'text-text-subtle'
   )
+}
+
+// ---- 批量勾选:全选 / 只选未完成(待处理+部分优化) / 反选 ----
+const metricItems = () => metrics.value.items || []
+
+function selectAllItems() {
+  checked.value = metricItems().map((item) => item.package_id)
+}
+
+function selectUnfinished() {
+  checked.value = metricItems().filter((item) => item.status !== 'optimized').map((item) => item.package_id)
+}
+
+function invertSelection() {
+  const picked = new Set(checked.value)
+  checked.value = metricItems().map((item) => item.package_id).filter((id) => !picked.has(id))
 }
 
 function formatStamp(seconds) {
@@ -268,7 +350,7 @@ async function loadMetrics() {
   const res = await modStore.textureMetrics()
   if (res) {
     metrics.value = res
-    if (res.todds) todddsState.value = res.todds
+    if (res.todds) toddsState.value = res.todds
   }
 }
 
@@ -292,11 +374,11 @@ async function saveAutoBeforeLaunch() {
 }
 
 async function downloadTodds() {
-  todddsDownloading.value = true
+  toddsDownloading.value = true
   const res = await call('texture_todds_download')
-  todddsDownloading.value = false
+  toddsDownloading.value = false
   if (res?.ok) {
-    todddsState.value = res
+    toddsState.value = res
     toast.success(`todds 已就绪:${res.path}`)
   } else if (res?.error) toast.error(res.error.message)
 }
@@ -396,6 +478,18 @@ async function cleanOrphans() {
 async function loadHistory() {
   const res = await call('texture_history')
   if (res) history.value = res.items || []
+}
+
+async function loadConflicts() {
+  if (conflictsLoading.value) return
+  conflictsLoading.value = true
+  try {
+    const res = await call('texture_conflicts', true)
+    conflicts.value = res?.items || []
+    if (!conflicts.value.length) toast.info('没有发现同路径贴图冲突')
+  } finally {
+    conflictsLoading.value = false
+  }
 }
 
 onMounted(async () => {

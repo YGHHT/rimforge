@@ -246,22 +246,47 @@ def _propagation_sizes(edges: dict[tuple[str, str], _WeightedEdge]) -> dict[str,
     return sizes
 
 
+def apply_interlocks(sorted_ids: list[str], chains: list[list[str]]) -> list[str]:
+    """Keep every interlock chain contiguous, at its earliest sorted position.
+
+    The chain's internal order is preserved. Chains with fewer than two active
+    members are ignored; disabled members are simply left out.
+    """
+    result = list(sorted_ids)
+    for chain in chains:
+        members = [pid for pid in chain if pid in result]
+        if len(members) < 2:
+            continue
+        first = min(result.index(pid) for pid in members)
+        insert_at = sum(1 for pid in result[:first] if pid not in members)
+        remaining = [pid for pid in result if pid not in members]
+        remaining[insert_at:insert_at] = members
+        result = remaining
+    return result
+
+
 def sort_mods(
     mods: dict[str, Mod],
     rules: dict[str, EffectiveRules],
     strategy: str = "weighted-topological",
     tier_zero_extra: list[str] | None = None,
+    interlocks: list[list[str]] | None = None,
 ) -> SortResult:
     """Sort the given mods.
 
     ``mods`` maps normalized package id -> record; ``rules`` maps the same id
-    space to the merged effective rules.
+    space to the merged effective rules. ``interlocks`` are groups that must
+    stay contiguous after the weighted sort.
     """
     if strategy not in {"weighted-topological", "alphabetical", "classic", "edge-enhanced"}:
         raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"unknown strategy: {strategy}")
 
     if strategy == "alphabetical":
-        return SortResult(sorted_ids=sorted(mods), strategy=strategy)
+        ordered = sorted(mods)
+        return SortResult(
+            sorted_ids=apply_interlocks(ordered, interlocks or []),
+            strategy=strategy,
+        )
 
     tier_zero = {
         pid
@@ -293,8 +318,9 @@ def sort_mods(
     middle_sorted = _weighted_kahn(middle, edges, base_rank)
     top_sorted = _weighted_kahn(set(top) - tier_zero, edges, base_rank) if top else []
     bottom_sorted = _weighted_kahn(set(bottom), edges, base_rank) if bottom else []
+    ordered = [*top_zero, *top_sorted, *middle_sorted, *bottom_sorted]
     return SortResult(
-        sorted_ids=[*top_zero, *top_sorted, *middle_sorted, *bottom_sorted],
+        sorted_ids=apply_interlocks(ordered, interlocks or []),
         warnings=warnings,
         strategy=strategy,
     )

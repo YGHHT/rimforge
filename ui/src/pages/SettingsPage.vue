@@ -187,6 +187,9 @@
         </div>
 
         <!-- 排序 -->
+        <div v-else-if="ui.settingsTab === 'databases'" class="space-y-3 text-xs">
+          <DbSourcesSettings />
+        </div>
         <div v-else-if="ui.settingsTab === 'sorting'" class="space-y-3 text-xs">
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">默认排序策略（当前会话）</p>
@@ -212,7 +215,7 @@
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="text-[0.65rem] leading-4 text-text-subtle">
-              规则由三层合并：<span class="font-bold text-text-dim">About.xml</span>（模组自带）→ <span class="font-bold text-text-dim">社区规则</span>（communityRules.json）→ <span class="font-bold text-text-dim">用户规则</span>（user_rules.json），按 RimSort 语义合并后参与排序与冲突检测。规则编辑请前往 <button type="button" class="text-accent-primary underline" @click="ui.navigate('rules')">规则页</button>。
+              规则由三层合并：<span class="font-bold text-text-dim">About.xml</span>（模组自带）→ <span class="font-bold text-text-dim">社区规则</span>（communityRules.json）→ <span class="font-bold text-text-dim">用户规则</span>（user_rules.json），按 RimSort 语义合并后参与排序与冲突检测。规则编辑在 <button type="button" class="text-accent-primary underline" @click="ui.navigate('sorting', { sidebarTab: 'rules' })">排序页右栏「规则」页签</button>。
             </p>
           </div>
         </div>
@@ -288,6 +291,7 @@ import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import McpSettings from '../components/McpSettings.vue'
+import DbSourcesSettings from '../components/DbSourcesSettings.vue'
 import InstancesPanel from '../components/InstancesPanel.vue'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -362,6 +366,7 @@ const tabs = computed(() => [
   { id: 'general', label: t('settings.tabs.general') },
   { id: 'appearance', label: t('settings.tabs.appearance') },
   { id: 'paths', label: t('settings.tabs.paths') },
+  { id: 'databases', label: t('settings.tabs.databases') },
   { id: 'instances', label: t('settings.tabs.instances') },
   { id: 'sorting', label: t('settings.tabs.sorting') },
   { id: 'mcp', label: t('settings.tabs.mcp') },

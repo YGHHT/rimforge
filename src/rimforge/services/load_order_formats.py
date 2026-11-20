@@ -1,7 +1,9 @@
-"""Load-order import/export in six interchange formats.
+"""Load-order import/export in seven interchange formats, plus savegame import.
 
 Formats (behaviour-compatible with RimCrow's parsers):
 - ``modlist_xml``   RimWorld ModList.xml
+- ``rml``           RimWorld ``.rml`` saved mod list (``modList/ids`` preferred)
+- ``savegame``      RimWorld ``.rws`` savegame ``meta/modIds`` (import only)
 - ``rimpy_xml``     RimPy-style XML rule/list export
 - ``rimsort_json``  RimSort JSON (``{"activeMods": {"ids": [...]}}``)
 - ``workshop_ids``  plain Workshop publishedfileid lines
@@ -23,7 +25,8 @@ from ..core.errors import ErrorCode, RimForgeError
 from .share_code import decode as decode_share_code
 from .share_code import encode as encode_share_code
 
-FORMATS = ("modlist_xml", "rimpy_xml", "rimsort_json", "workshop_ids", "text", "share_code")
+FORMATS = ("modlist_xml", "rml", "rimpy_xml", "rimsort_json", "workshop_ids", "text", "share_code")
+IMPORT_FORMATS = (*FORMATS, "savegame")
 
 _XML_COMMENT = re.compile(r"^\s*(#|//)")
 
@@ -39,6 +42,31 @@ def write_modlist_xml(active_ids: list[str]) -> str:
     for pid in active_ids:
         item = ET.SubElement(active, "li")
         item.text = pid
+    ET.indent(root)
+    return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
+
+
+def write_rml(active_ids: list[str]) -> str:
+    """Write a RimWorld ``.rml`` saved mod list.
+
+    Names default to the package id and Workshop ids to ``0`` because the
+    writer only receives ids; the reader never depends on either.
+    """
+    root = ET.Element("savedModList")
+    meta = ET.SubElement(root, "meta")
+    ET.SubElement(meta, "gameVersion")
+    meta_ids = ET.SubElement(meta, "modIds")
+    meta_steam_ids = ET.SubElement(meta, "modSteamIds")
+    meta_names = ET.SubElement(meta, "modNames")
+    mod_list = ET.SubElement(root, "modList")
+    list_ids = ET.SubElement(mod_list, "ids")
+    list_names = ET.SubElement(mod_list, "names")
+    for pid in active_ids:
+        ET.SubElement(meta_ids, "li").text = pid
+        ET.SubElement(meta_steam_ids, "li").text = "0"
+        ET.SubElement(meta_names, "li").text = pid
+        ET.SubElement(list_ids, "li").text = pid
+        ET.SubElement(list_names, "li").text = pid
     ET.indent(root)
     return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
 
@@ -74,6 +102,7 @@ def write_share_code(active_ids: list[str]) -> str:
 
 WRITERS = {
     "modlist_xml": write_modlist_xml,
+    "rml": write_rml,
     "rimpy_xml": write_rimpy_xml,
     "rimsort_json": write_rimsort_json,
     "workshop_ids": write_workshop_ids,
@@ -98,6 +127,43 @@ def read_modlist_xml(text: str) -> list[str]:
         for item in container.iter("li")
         if (item.text or "").strip()
     ]
+
+
+def _read_rml_list(root: ET.Element, path: str) -> list[str]:
+    node = root.find(path)
+    if node is None:
+        return []
+    return [
+        (item.text or "").strip()
+        for item in node.iter("li")
+        if (item.text or "").strip()
+    ]
+
+
+def read_rml(text: str) -> list[str]:
+    """Read RimWorld ``.rml`` saved mod lists.
+
+    ``modList/ids`` is the current order; ``meta/modIds`` is the exported
+    snapshot and only serves as a fallback when the former is absent.
+    """
+    try:
+        root = ET.fromstring(text.lstrip("\ufeff \t\r\n"))
+    except ET.ParseError as exc:
+        raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"RML XML invalid: {exc}") from exc
+    return (
+        _read_rml_list(root, "modList/ids")
+        or _read_rml_list(root, "meta/modIds")
+        or _read_rml_list(root, "ids")
+    )
+
+
+def read_savegame(text: str) -> list[str]:
+    """Read the mod list a RimWorld ``.rws`` savegame was played with."""
+    try:
+        root = ET.fromstring(text.lstrip("\ufeff \t\r\n"))
+    except ET.ParseError as exc:
+        raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"Savegame XML invalid: {exc}") from exc
+    return _read_rml_list(root, "meta/modIds") or _read_rml_list(root, "modIds")
 
 
 def read_rimpy_xml(text: str) -> list[str]:
@@ -148,6 +214,8 @@ def read_share_code(text: str) -> list[str]:
 
 READERS = {
     "modlist_xml": read_modlist_xml,
+    "rml": read_rml,
+    "savegame": read_savegame,
     "rimpy_xml": read_rimpy_xml,
     "rimsort_json": read_rimsort_json,
     "workshop_ids": read_line_list,
@@ -158,13 +226,17 @@ READERS = {
 
 def detect_format(text: str) -> str:
     """Best-effort format sniffing for the import drop zone."""
-    clean = text.strip()
+    clean = text.lstrip("\ufeff").strip()
     if clean.startswith("RC-"):
         return "share_code"
     if clean.startswith("{") or clean.startswith("["):
         return "rimsort_json"
     if clean.startswith("<"):
-        lowered = clean[:400].lower()
+        lowered = clean[:600].lower()
+        if "savegame" in lowered:
+            return "savegame"
+        if "savedmodlist" in lowered or "modsteamids" in lowered:
+            return "rml"
         return "modlist_xml" if "modsconfigdata" in lowered or "activemods" in lowered else "rimpy_xml"
     return "text"
 

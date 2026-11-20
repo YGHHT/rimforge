@@ -3,7 +3,7 @@
     <div class="flex max-h-full w-full max-w-2xl flex-col rounded-md border border-border-strong bg-bg-elevated shadow-xl">
       <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
         <span class="text-xs font-bold">导入清单</span>
-        <span class="text-[0.65rem] text-text-subtle">只进不出:ModList.xml / RimPy XML / RimSort JSON / 纯文本 / RC- 分享码 等八格式自动识别</span>
+        <span class="text-[0.65rem] text-text-subtle">只进不出:ModList.xml / RimWorld .rml / 存档 .rws / RimPy XML / RimSort JSON / 纯文本 / RC- 分享码 等十格式自动识别</span>
         <button type="button" class="ml-auto rounded px-1.5 text-xs text-text-dim hover:bg-bg-hover hover:text-text-main" @click="$emit('close')">×</button>
       </div>
 
@@ -17,7 +17,7 @@
         >
           拖放文件到此处，或
           <button type="button" class="text-accent-cool hover:underline" @click="pickFile">选择文件</button>
-          <input ref="fileInput" type="file" class="hidden" @change="onFile" />
+          <input ref="fileInput" type="file" accept=".xml,.rml,.rws,.json,.txt,.list" class="hidden" @change="onFile" />
         </div>
         <textarea
           v-model="importText"
@@ -57,6 +57,8 @@ import { computed, ref, watch } from 'vue'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 
+const props = defineProps({ preset: { type: String, default: '' } })
+
 defineEmits(['close'])
 
 const modStore = useModStore()
@@ -65,11 +67,19 @@ const FORMAT_LABELS = {
   share_code: 'RC- 分享码',
   rimsort_json: 'JSON（RimSort）',
   modlist_xml: 'ModList.xml',
+  rml: 'RimWorld .rml 列表',
+  savegame: 'RimWorld 存档 (.rws)',
   rimpy_xml: 'RimPy XML',
   text: '纯文本 / 序号 CSV / packageId 列表',
 }
 
-const importText = ref('')
+const importText = ref(props.preset || '')
+watch(
+  () => props.preset,
+  (value) => {
+    if (value) importText.value = value
+  },
+)
 const dragging = ref(false)
 const fileInput = ref(null)
 const importPreview = ref(null)
@@ -84,12 +94,14 @@ watch(importText, () => {
 })
 
 function detectFormat(text) {
-  const clean = text.trim()
+  const clean = text.replace(/^\uFEFF/, '').trim()
   if (!clean) return ''
   if (clean.startsWith('RC-')) return 'share_code'
   if (clean.startsWith('{') || clean.startsWith('[')) return 'rimsort_json'
   if (clean.startsWith('<')) {
-    const head = clean.slice(0, 400).toLowerCase()
+    const head = clean.slice(0, 600).toLowerCase()
+    if (head.includes('savegame')) return 'savegame'
+    if (head.includes('savedmodlist') || head.includes('modsteamids')) return 'rml'
     return head.includes('modsconfigdata') || head.includes('activemods') ? 'modlist_xml' : 'rimpy_xml'
   }
   return 'text'

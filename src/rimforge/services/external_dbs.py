@@ -13,6 +13,7 @@ import json
 import time
 import urllib.request
 import zipfile
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,11 +22,27 @@ from ..core.errors import ErrorCode, RimForgeError
 
 _EXPIRY_SECONDS = 7 * 24 * 3600
 
+# 内置 GitHub 直连回退镜像(SJMCL fallbackUrls 语义):主源失败按序尝试;
+# "{url}" 替换为完整 URL。镜像时效性强,可用 db_sources.json 的
+# "fallbacks" 键整体覆盖(空数组 = 关闭回退)。
+DEFAULT_FALLBACK_TEMPLATES = (
+    "https://ghfast.top/{url}",
+    "https://gh-proxy.com/{url}",
+)
+
 DATABASES: dict[str, str] = {
     "workshop_db": "https://github.com/RimSort/Steam-Workshop-Database/archive/refs/heads/main.zip",
     "use_this_instead": "https://github.com/RimSort/Use-This-Instead-Database/archive/refs/heads/main.zip",
     "no_version_warning": "https://github.com/RimSort/No-Version-Warning-Database/archive/refs/heads/main.zip",
     "rimworld_versions": "https://github.com/RimSort/RimWorld-Versions-Database/archive/refs/heads/main.zip",
+    # 模组译名库(第六库):社区仓库暂未建立,默认走本地种子文件(用户 数据库 目录);
+    # 这里只是占位直链,github 模式启用前需先建库。
+    "mod_names": "https://github.com/RimForgeCN/Mod-Names-Database/archive/refs/heads/main.zip",
+}
+
+# 缺省本地来源:未在 db_sources.json 配置过的库落到这里(相对 data_root)
+DEFAULT_LOCAL_SOURCES: dict[str, str] = {
+    "mod_names": "数据库/modNames.json",
 }
 
 
@@ -81,12 +98,15 @@ class ExternalZipDb:
             return {}
         return payload if isinstance(payload, dict) else {}
 
-    def configure(self, mode: str, url: str = "", repo: str = "", local_path: str = "") -> dict[str, Any]:
+    def configure(self, mode: str, url: str = "", repo: str = "", local_path: str = "", fallbacks: list[str] | None = None) -> dict[str, Any]:
         """保存来源配置;**不触发下载**(与 apply/update 分离,§7 拍板)。"""
         if mode not in VALID_SOURCE_MODES:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"未知来源模式: {mode}")
         configs = self._read_configs()
-        configs[self.name] = {"mode": mode, "url": url.strip(), "repo": repo.strip(), "local": local_path.strip()}
+        entry: dict[str, Any] = {"mode": mode, "url": url.strip(), "repo": repo.strip(), "local": local_path.strip()}
+        if fallbacks is not None:
+            entry["fallbacks"] = [str(f).strip() for f in fallbacks if str(f).strip()]
+        configs[self.name] = entry
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
         self._config_path.write_text(json.dumps(configs, ensure_ascii=False, indent=2), encoding="utf-8")
         return self.apply_source()
@@ -98,19 +118,46 @@ class ExternalZipDb:
         self.url = str(config.get("url") or "").strip() or self.default_url
         self.repo = str(config.get("repo") or "").strip()
         self.local_path = str(config.get("local") or "").strip()
+        # fallbacks 缺省 = 内置 GitHub 镜像链;显式配置(可空数组)则完全覆盖
+        self.fallbacks = config.get("fallbacks") if isinstance(config.get("fallbacks"), list) else None
         if self.mode == "github" and self.repo:
             owner, _, repo = self.repo.partition("/")
             self.url = f"https://github.com/{owner}/{repo}/archive/refs/heads/main.zip"
         return self.source_info()
 
+    def _resolve_fallbacks(self) -> list[str]:
+        """展开回退候选(SJMCL fallbackUrls 语义):模板含 {url} 替换;以 / 结尾作前缀拼接。"""
+        raw = self.fallbacks if self.fallbacks is not None else DEFAULT_FALLBACK_TEMPLATES
+        out: list[str] = []
+        for entry in raw:
+            entry = str(entry).strip()
+            if not entry:
+                continue
+            if "{url}" in entry:
+                out.append(entry.replace("{url}", self.url))
+            elif entry.endswith("/"):
+                out.append(entry + self.url)
+            else:
+                out.append(entry)
+        return [url for url in out if url and url != self.url]
+
     def source_info(self) -> dict[str, Any]:
         return {"name": self.name, "mode": self.mode, "url": self.url, "repo": self.repo, "local": self.local_path}
 
-    def _local_zip_payload(self) -> bytes:
+    def _local_payload(self) -> dict[str, Any]:
+        """本地来源:.zip 走解包抽取;.json 直读(用户自定义数据库目录存裸 JSON)。"""
         path = Path(self.local_path)
         if not path.exists():
             raise RimForgeError(ErrorCode.NOT_FOUND, f"本地文件不存在: {path}")
-        return path.read_bytes()
+        if path.suffix.lower() == ".json":
+            try:
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise RimForgeError(ErrorCode.IO_ERROR, f"{self.name} 本地 JSON 无效: {exc}") from exc
+            if isinstance(parsed, dict) and ("database" in parsed or self._looks_like_db(parsed)):
+                return parsed
+            raise RimForgeError(ErrorCode.IO_ERROR, f"{self.name}: 本地 JSON 不是 packageId 键的数据库文档")
+        return self._extract(path.read_bytes())
 
     def status(self) -> ExternalDbStatus:
         meta = self._read_meta()
@@ -156,17 +203,25 @@ class ExternalZipDb:
         if self.mode == "none":
             # none = 库视为不存在:不下载、不加载;已下载数据保留(§7 拍板)
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"{self.name} 来源为 none(已停用),先在补全页应用其他模式")
-        try:
-            if self.mode == "local":
-                data = self._local_zip_payload()
-            else:
-                with urllib.request.urlopen(self.url, timeout=timeout) as response:
+        if self.mode == "local":
+            payload = self._local_payload()
+            self._install(payload)
+            return self.status()
+        # 多源下载回退(SJMCL fallbackUrls 语义):主源 + 镜像逐个尝试
+        candidates = [self.url, *self._resolve_fallbacks()]
+        last_error: Exception | None = None
+        for url in candidates:
+            try:
+                with urllib.request.urlopen(url, timeout=timeout) as response:
                     data = response.read()
-        except (OSError, ValueError) as exc:
-            raise RimForgeError(ErrorCode.IO_ERROR, f"{self.name} download failed: {exc}") from exc
-        payload = self._extract(data)
-        self._install(payload)
-        return self.status()
+                payload = self._extract(data)
+            except (OSError, ValueError, RimForgeError) as exc:
+                last_error = exc
+                continue
+            self.url = url  # 成功的源记入 meta,便于排障
+            self._install(payload)
+            return self.status()
+        raise RimForgeError(ErrorCode.IO_ERROR, f"{self.name} 全部来源失败({len(candidates)} 个): {last_error}")
 
     def _extract(self, data: bytes) -> dict[str, Any]:
         try:
@@ -218,6 +273,17 @@ class ExternalDbManager:
             name: ExternalZipDb(name, url, data_root, config_path=config_path)
             for name, url in DATABASES.items()
         }
+        # 缺省本地来源:未配置过的库自动落到本地种子文件;本地文件存在则每次启动同步进
+        # 缓存(译名种子可能被外部脚本更新,启动即生效;本地 json 秒级,不拖启动)
+        for name, relative in DEFAULT_LOCAL_SOURCES.items():
+            db = self._dbs.get(name)
+            if db is None:
+                continue
+            if not db._read_configs().get(name):
+                db.configure("local", local_path=str((data_root / relative).resolve()))
+            if db.mode == "local" and db.local_path and Path(db.local_path).exists():
+                with suppress(RimForgeError):
+                    db.update()
 
     def configure(self, name: str, mode: str, url: str = "", repo: str = "", local_path: str = "") -> dict[str, Any]:
         db = self.get(name)

@@ -14,7 +14,7 @@
     <DiffOverlay v-model:open="ui.diffOpen" />
     <IssuesOverlay v-model:open="ui.issuesOpen" />
     <HelpOverlay v-model:open="ui.helpOpen" />
-    <RulesOverlay v-model:open="ui.rulesOpen" />
+    <ImportOrderOverlay v-if="ui.importOpen" :preset="ui.importPreset" @close="ui.importOpen = false" />
     <FirstRunSetup v-model:open="ui.firstRunOpen" />
     <ConflictResolver />
     <AppConfirm />
@@ -36,7 +36,7 @@ import CommandPalette from './components/CommandPalette.vue'
 import DiffOverlay from './components/DiffOverlay.vue'
 import IssuesOverlay from './components/IssuesOverlay.vue'
 import HelpOverlay from './components/HelpOverlay.vue'
-import RulesOverlay from './components/RulesOverlay.vue'
+import ImportOrderOverlay from './components/ImportOrderOverlay.vue'
 import FirstRunSetup from './components/FirstRunSetup.vue'
 import TourOverlay from './components/TourOverlay.vue'
 import SortingPage from './pages/SortingPage.vue'
@@ -44,7 +44,6 @@ import InventoryPage from './pages/InventoryPage.vue'
 import DiagnosticsPage from './pages/DiagnosticsPage.vue'
 import UpdatesPage from './pages/UpdatesPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
-import RulesPage from './pages/RulesPage.vue'
 import WorkspacePage from './pages/WorkspacePage.vue'
 import FileSearchPage from './pages/FileSearchPage.vue'
 import SupplementPage from './pages/SupplementPage.vue'
@@ -60,7 +59,6 @@ const PAGE_COMPONENTS = {
   workspace: WorkspacePage,
   sorting: SortingPage,
   inventory: InventoryPage,
-  rules: RulesPage,
   diagnostics: DiagnosticsPage,
   updates: UpdatesPage,
   supplement: SupplementPage,
@@ -138,33 +136,49 @@ function onKeydown(event) {
   }
 }
 
-onMounted(() => {
+let watchTimer = null
+let deeplinkTimer = null
+
+onMounted(async () => {
   ui.applyFontPx()
   ui.applyTheme()
   window.addEventListener('keydown', onKeydown)
+  // 外部改动哨兵：ModsConfig / Saves / Mods / Workshop 的 mtime 变化只提示，不强制重载。
+  watchTimer = setInterval(() => void modStore.pollWatch(), 3000)
+  // deeplink 协作(SJMCL 语义):导入分享码 / 页面跳转,轮询消费 rimforge:// 转发
+  deeplinkTimer = setInterval(async () => {
+    const res = await modStore.pollDeeplink()
+    const parsed = res?.parsed
+    if (!parsed?.action) return
+    if (parsed.action === 'import' && parsed.code) {
+      ui.importPreset = parsed.code
+      ui.importOpen = true
+    } else if (parsed.action === 'page' && parsed.page) {
+      ui.navigate(parsed.page)
+    }
+  }, 3000)
   // 设置持久化：本地 localStorage 立即生效，后端 settings.json 负责跨重装保持。
-  modStore.loadSettings().then(() => {
-    const saved = Number(modStore.settings?.font_px)
-    if (saved >= 16 && saved <= 24 && saved !== ui.fontPx) ui.setFontPx(saved)
-    const savedLocale = modStore.settings?.locale
-    if (savedLocale === 'zh' || savedLocale === 'en') ui.setLocale(savedLocale)
-    const savedTheme = modStore.settings?.theme
-    if (savedTheme === 'dark' || savedTheme === 'light' || savedTheme === 'cyber') ui.setTheme(savedTheme)
-  })
+  await modStore.loadSettings()
+  const saved = Number(modStore.settings?.font_px)
+  if (saved >= 16 && saved <= 24 && saved !== ui.fontPx) ui.setFontPx(saved)
+  const savedLocale = modStore.settings?.locale
+  if (savedLocale === 'zh' || savedLocale === 'en') ui.setLocale(savedLocale)
+  const savedTheme = modStore.settings?.theme
+  if (savedTheme === 'dark' || savedTheme === 'light' || savedTheme === 'cyber') ui.setTheme(savedTheme)
+  // WebView2 profile 被清掉时，从 settings.json 恢复教程完成标记（避免每次启动重弹）
+  ui.hydrateTutorial(modStore.settings?.tutorial_done)
+  ui.hydrateTutorialOrigin(modStore.settings?.tutorial_origin)
   // 首次安装：未检测到游戏时自动弹出路径配置（主页）
-  modStore.loadMeta().then(() => {
-    if (modStore.isLive) {
-      // 路径已接入 → 首启无记录则弹 firststeps(§14 触发链)
-      setTimeout(() => ui.checkFirstSteps(), 600)
-      return
-    }
-    if (!modStore.isLive && !modStore.isScanning) {
-      // 延迟一帧，确保 SortingPage 的 loadWorkspace 已触发
-      setTimeout(() => {
-        if (!modStore.isLive && !modStore.isScanning) ui.firstRunOpen = true
-      }, 300)
-    }
-  })
+  await modStore.loadMeta()
+  if (modStore.isLive) {
+    // 路径已接入 → 首启无记录则弹 firststeps(§14 触发链)
+    setTimeout(() => ui.checkFirstSteps(), 600)
+  } else if (!modStore.isScanning) {
+    // 延迟一帧，确保 SortingPage 的 loadWorkspace 已触发
+    setTimeout(() => {
+      if (!modStore.isLive && !modStore.isScanning) ui.firstRunOpen = true
+    }, 300)
+  }
   // FirstRunSetup 成功关闭的瞬间 → 立即 checkFirstSteps(§14:第一晚就有引导,不用重启)
   watch(
     () => ui.firstRunOpen,
@@ -191,5 +205,29 @@ watch(
   }
 )
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+// 教程完成/跳过状态写回后端 settings.json；即使 WebView2 profile 被清也能恢复
+watch(
+  () => ui.tutorial.status,
+  (status) => {
+    if (status !== 'idle') return
+    const record = ui.tutorialRecord()
+    if (JSON.stringify(record) === JSON.stringify(modStore.settings?.tutorial_done || {})) return
+    void modStore.saveSetting('tutorial_done', record)
+  }
+)
+watch(
+  () => ui.tutorial.origin,
+  (origin) => {
+    if (!origin || origin === modStore.settings?.tutorial_origin) return
+    void modStore.saveSetting('tutorial_origin', origin)
+  }
+)
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('keydown', onExplainKeydown, true)
+  window.removeEventListener('click', onExplainClick, true)
+  if (watchTimer) clearInterval(watchTimer)
+  if (deeplinkTimer) clearInterval(deeplinkTimer)
+})
 </script>

@@ -10,17 +10,19 @@
     </button>
     <span class="flex items-center gap-1" :class="system.game_running ? 'text-accent-success' : ''">
       <AppIcon name="play" :size="10" />
-      游戏 · {{ system.game_running ? '运行中' : '未运行' }}
+      <span :title="system.game_version ? `游戏版本 ${system.game_version}（读取自当前环境的 ModsConfig.xml）` : ''">
+        游戏{{ system.game_version ? ` ${system.game_version}` : '' }} · {{ system.game_running ? '运行中' : '未运行' }}
+      </span>
     </span>
 
     <button
       type="button"
       class="ml-auto flex items-center gap-1 hover:text-text-main"
-      title="MCP 运行状态（点击打开 MCP 设置）"
+      :title="`MCP 状态：HTTP ${mcpRunning ? '运行中' : '未启动'}；stdio ${stdioClients.length} 个客户端（点击打开 MCP 设置）`"
       @click="openMcp"
     >
-      <span class="inline-block size-2 rounded-full" :class="mcpRunning ? 'bg-accent-success animate-pulse' : 'bg-text-disabled'"></span>
-      MCP {{ mcpRunning ? `127.0.0.1:${mcpPort}` : t('footer.mcpNotStarted') }}
+      <span class="inline-block size-2 rounded-full" :class="mcpConnected ? 'bg-accent-success animate-pulse' : 'bg-text-disabled'"></span>
+      MCP {{ mcpLabel }}
     </button>
     <span class="text-text-subtle">{{ t('footer.shortcuts') }}</span>
   </footer>
@@ -37,8 +39,8 @@ const ui = useUiStore()
 const modStore = useModStore()
 const t = inject('t', (k) => k)
 
-// 真实后台状态:游戏进程(tasklist) + 任务队列活动(扫描/贴图管线),5 秒轮询
-const system = ref({ game_running: false, activity: 'idle' })
+// 真实后台状态:游戏进程(tasklist) + 任务队列活动(扫描/贴图管线) + 游戏版本,5 秒轮询
+const system = ref({ game_running: false, activity: 'idle', game_version: '' })
 
 const ACTIVITY_TEXT = { scanning: '扫描中', texture: '贴图生成中', idle: '空闲' }
 const activityLabel = computed(() => ACTIVITY_TEXT[system.value.activity] || '空闲')
@@ -48,12 +50,27 @@ const activityClass = computed(() =>
 
 async function refreshSystem() {
   const res = await call('system_status')
-  if (res?.ok) system.value = { game_running: !!res.game_running, activity: res.activity }
+  if (res?.ok) {
+    system.value = {
+      game_running: !!res.game_running,
+      activity: res.activity,
+      // 版本读取失败(未扫描/环境缺失)时保留旧值,避免页脚数字闪烁
+      game_version: res.game_version || system.value.game_version,
+    }
+  }
 }
 
 // 真实数据源与顶栏/设置 MCP 标签一致（modStore.mcp），并轻量轮询保持准确
 const mcpRunning = computed(() => !!modStore.mcp?.running)
 const mcpPort = computed(() => modStore.mcp?.port || 18971)
+const stdioClients = computed(() => modStore.mcp?.stdio_clients || [])
+const mcpConnected = computed(() => mcpRunning.value || stdioClients.value.length > 0)
+const mcpLabel = computed(() => {
+  if (mcpRunning.value) return `127.0.0.1:${mcpPort.value}`
+  const count = stdioClients.value.length
+  if (count > 0) return `已连接 · stdio ×${count}`
+  return t('footer.mcpNotStarted')
+})
 
 let pollTimer = null
 let systemTimer = null

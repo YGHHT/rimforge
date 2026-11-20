@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.errors import ErrorCode, RimForgeError
+from ..core.platform import CREATE_NO_WINDOW
 
 STEAMCMD_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
 APP_ID = 294100
@@ -76,6 +77,7 @@ class SteamCmdService:
                 text=True,
                 errors="ignore",
                 timeout=timeout,
+                creationflags=CREATE_NO_WINDOW,
             )
         except subprocess.TimeoutExpired as exc:
             raise RimForgeError(ErrorCode.IO_ERROR, "steamcmd 超时") from exc

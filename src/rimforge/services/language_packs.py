@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -27,14 +28,19 @@ from typing import Any
 HARD_NOISE_IDS = {"brrainz.harmony", "unlimitedhugs.hugslib", "ludeon.rimworld"}
 HARD_NOISE_PREFIXES = ("ludeon.rimworld.",)
 
-# RimCrow 语言注册表的精简子集:Languages/ 目录名(去符号小写) → 标准语言码
+# RimCrow 语言注册表 + RimWorld 自带语言全集:Languages/ 目录名 → 标准语言码。
+# 键为 _lookup_key 的产物(小写、NFKD 去变音符、剔除符号、跨脚本保留字母);
+# 社区目录名十分随意(简体中文 / SCHINESE / ChineseSimplified (简体中文)),
+# 组合名靠整名 + 逐词段两级匹配,语序颠倒靠 simplifiedchinese/traditionalchinese 兜底。
 LANGUAGE_ALIASES = {
     "chinesesimplified": "zh-CN",
+    "simplifiedchinese": "zh-CN",
     "简体中文": "zh-CN",
     "schinese": "zh-CN",
     "zhcn": "zh-CN",
     "zhans": "zh-CN",
     "chinesetraditional": "zh-TW",
+    "traditionalchinese": "zh-TW",
     "繁體中文": "zh-TW",
     "tchinese": "zh-TW",
     "zhtw": "zh-TW",
@@ -51,38 +57,143 @@ LANGUAGE_ALIASES = {
     "german": "de",
     "deutsch": "de",
     "french": "fr",
-    "français": "fr",
+    "francais": "fr",
     "spanish": "es",
-    "español": "es",
+    "espanol": "es",
+    "spanishlatinamerican": "es-419",
+    "latinamerican": "es-419",
+    "latam": "es-419",
     "portuguesebrazilian": "pt-BR",
     "brazilian": "pt-BR",
+    "ptbr": "pt-BR",
     "portuguese": "pt",
+    "portugueseportugal": "pt-PT",
+    "ptpt": "pt-PT",
     "polish": "pl",
     "polski": "pl",
     "turkish": "tr",
+    "turkce": "tr",
     "italian": "it",
     "italiano": "it",
     "ukrainian": "uk",
+    "українська": "uk",
     "czech": "cs",
+    "cestina": "cs",
     "dutch": "nl",
     "nederlands": "nl",
     "hungarian": "hu",
+    "magyar": "hu",
+    "danish": "da",
+    "dansk": "da",
+    "estonian": "et",
+    "finnish": "fi",
+    "suomi": "fi",
+    "romanian": "ro",
+    "romana": "ro",
+    "vietnamese": "vi",
+    "tiengviet": "vi",
+    "swedish": "sv",
+    "svenska": "sv",
+    "norwegian": "nb",
+    "norsk": "nb",
+    "greek": "el",
+    "arabic": "ar",
+    "thai": "th",
+    "indonesian": "id",
+    "hebrew": "he",
+    "bulgarian": "bg",
+    "serbian": "sr",
+    "croatian": "hr",
+    "persian": "fa",
+    "farsi": "fa",
+}
+
+# 标准语言码 → 原生显示名(徽标与 tooltip 用;未知码原样回显)
+LANGUAGE_DISPLAY = {
+    "zh-CN": "简体中文",
+    "zh-TW": "繁體中文",
+    "en": "English",
+    "ja": "日本語",
+    "ko": "한국어",
+    "ru": "Русский",
+    "de": "Deutsch",
+    "fr": "Français",
+    "es": "Español",
+    "es-419": "Español (Latinoamérica)",
+    "pt": "Português",
+    "pt-BR": "Português (Brasil)",
+    "pt-PT": "Português (Portugal)",
+    "pl": "Polski",
+    "tr": "Türkçe",
+    "it": "Italiano",
+    "uk": "Українська",
+    "cs": "Čeština",
+    "nl": "Nederlands",
+    "hu": "Magyar",
+    "da": "Dansk",
+    "et": "Eesti",
+    "fi": "Suomi",
+    "ro": "Română",
+    "vi": "Tiếng Việt",
+    "sv": "Svenska",
+    "nb": "Norsk",
+    "el": "Ελληνικά",
+    "ar": "العربية",
+    "th": "ไทย",
+    "id": "Bahasa Indonesia",
+    "he": "עברית",
+    "bg": "Български",
+    "sr": "Српски",
+    "hr": "Hrvatski",
+    "fa": "فارسی",
 }
 
 # RimCrow:归属判定只信任 high/medium;low 只展示不参与移动
 USABLE_CONFIDENCES = {"high", "medium"}
 
-# 归一 lookup 键:只保留小写字母/数字/CJK/全角符号,其余剔除
-_LOOKUP_RE = re.compile(r"[^a-z0-9\u4e00-\u9fff\uff00-\uffef]+")
+# 归一 lookup 键:小写 → NFKD 去变音符(è→e) → 只保留字母/数字。\w 跨脚本
+# 保留拉丁/CJK/西里尔/韩文等字母,其余(空格/括号/标点/下划线)剔除
+_SYMBOL_RE = re.compile(r"[\W_]+", re.UNICODE)
+_WORD_RE = re.compile(r"\w+", re.UNICODE)
+
+
+def _lookup_key(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return _SYMBOL_RE.sub("", "".join(ch for ch in decomposed if not unicodedata.combining(ch)))
+
+
+def _lookup_keys(text: str) -> list[str]:
+    """候选键:NFKD 去变音符版在前,原样去符号版在后。
+
+    只有折叠版会把可分解字母错位(俄文 й → и),所以原样版必须并存:
+    français→francais 走折叠,русский 走原样,两路都试。
+    """
+    lower = text.lower()
+    keys = [_lookup_key(lower)]
+    raw = _SYMBOL_RE.sub("", lower)
+    if raw not in keys:
+        keys.append(raw)
+    return keys
 
 
 def normalize_language_code(value: Any) -> str:
-    """Languages/ 目录名 → 标准语言码;未知目录名原样返回(仅去空白)。"""
+    """Languages/ 目录名 → 标准语言码;未知目录名原样返回(仅去空白)。
+
+    社区目录名常见「Latin (CJK)」组合(如 ``ChineseSimplified (简体中文)``):
+    先试整名两级键,再退到逐词段匹配;``Spanish (Latin American)`` 这类多词名
+    整名即命中,``Chinese (Simplified)`` 与 ``Simplified Chinese`` 两种语序都有别名。
+    """
     text = str(value or "").strip()
     if not text:
         return ""
-    key = _LOOKUP_RE.sub("", text.lower())
-    return LANGUAGE_ALIASES.get(key) or LANGUAGE_ALIASES.get(text.lower()) or text
+    for key in _lookup_keys(text):
+        if code := LANGUAGE_ALIASES.get(key):
+            return code
+    for run in _WORD_RE.findall(text.lower()):
+        for key in _lookup_keys(run):
+            if code := LANGUAGE_ALIASES.get(key):
+                return code
+    return text
 
 
 def is_hard_noise(package_id: str) -> bool:
@@ -101,11 +212,16 @@ def inspect_language_pack_dir(mod_path: Path) -> list[str] | None:
     if not languages_dir.is_dir():
         return None
     codes: list[str] = []
+    seen: set[str] = set()
     for child in sorted(languages_dir.iterdir()):
         if not child.is_dir() or child.name.startswith("."):
             continue
         if any(child.rglob("*.xml")):
-            codes.append(normalize_language_code(child.name) or child.name)
+            code = normalize_language_code(child.name) or child.name
+            # 同一语言常以多个目录名并存(ChineseSimplified + 简体中文),去重保序
+            if code not in seen:
+                seen.add(code)
+                codes.append(code)
     if not codes:
         return None
     for _current, dirs, files in os.walk(mod_path):
@@ -371,6 +487,8 @@ class LanguagePackService:
                 "package_id": pid,
                 "name": index[pid]["name"],
                 "languages": languages,
+                # 与 languages 平行的原生显示名列表(简体中文/繁體中文…),UI 徽标用
+                "language_labels": [LANGUAGE_DISPLAY.get(code, code) for code in languages],
                 "has_override": pid in overrides,
                 **ownership,
             }

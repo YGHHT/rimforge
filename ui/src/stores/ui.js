@@ -6,7 +6,6 @@ export const PAGES = [
   { id: 'workspace', label: '工作台', group: 'manage', icon: 'grid' },
   { id: 'sorting', label: '排序', group: 'manage', icon: 'sort' },
   { id: 'inventory', label: '模组', group: 'manage', icon: 'box' },
-  { id: 'rules', label: '规则', group: 'manage', icon: 'scale' },
   // 维护 3
   { id: 'diagnostics', label: '诊断', group: 'maintain', icon: 'activity' },
   { id: 'updates', label: '更新', group: 'maintain', icon: 'refresh' },
@@ -32,7 +31,9 @@ const THEME_KEY = 'rimforge.theme'
 const DENSITY_KEY = 'rimforge.density'
 const SORT_COLS_KEY = 'rimforge.sortCols'
 
-const DEFAULT_SORT_COLS = { details: true, inactive: true, active: true, sidebar: true }
+// 窄窗口(150% 缩放 / 小屏)下四栏并排会把启用列表顶出屏幕；
+// 工具侧栏改用「列」菜单按需打开，默认让两个列表先占满可用宽度。
+const DEFAULT_SORT_COLS = { details: true, inactive: true, active: true, sidebar: false }
 
 function loadSortCols() {
   try {
@@ -93,8 +94,9 @@ export const useUiStore = defineStore('ui', {
     paletteOpen: false,
     diffOpen: false,
     issuesOpen: false,
+    importOpen: false,
+    importPreset: '',
     helpOpen: false,
-    rulesOpen: false,
     firstRunOpen: false,
     sortConflictOpen: false,
     diagnosticsTab: 'log',
@@ -144,6 +146,29 @@ export const useUiStore = defineStore('ui', {
         return localStorage.getItem('rimforge.tutorial.origin') || null
       } catch {
         return null
+      }
+    },
+    // 后端 settings.json 兜底:WebView2 profile 被清掉时仍知道教程已完成
+    hydrateTutorial(record) {
+      if (!record || typeof record !== 'object') return
+      try {
+        const local = this.tutorialRecord()
+        localStorage.setItem(
+          'rimforge.tutorial.done',
+          JSON.stringify({ ...record, ...local })
+        )
+      } catch {
+        /* ignore */
+      }
+    },
+    hydrateTutorialOrigin(origin) {
+      if (!origin) return
+      try {
+        if (!localStorage.getItem('rimforge.tutorial.origin')) {
+          localStorage.setItem('rimforge.tutorial.origin', origin)
+        }
+      } catch {
+        /* ignore */
       }
     },
     startTutorial(name) {

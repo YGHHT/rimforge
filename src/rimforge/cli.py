@@ -8,6 +8,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,6 +34,13 @@ def _app_root() -> Path:
     return ROOT
 
 
+def _stdio_launch() -> dict[str, object]:
+    """The exact command a desktop MCP client should launch for stdio."""
+    if getattr(sys, "frozen", False):
+        return {"command": str(Path(sys.executable).resolve()), "args": ["serve-mcp"]}
+    return {"command": sys.executable, "args": ["-m", "rimforge.cli", "serve-mcp"]}
+
+
 def cmd_doctor(_args: argparse.Namespace) -> int:
     root = _app_root()
     print(f"rimforge {__version__}")
@@ -54,23 +62,34 @@ def cmd_inventory(_args: argparse.Namespace) -> int:
 
 def cmd_mcp_config(args: argparse.Namespace) -> int:
     port = int(args.port)
+    base = f"http://127.0.0.1:{port}/mcp"
+    auth = f"Bearer {str(args.key or '').strip() or 'rfk_...'}"
     payload = {
-        "stdio": {
+        "stdio": {"mcpServers": {"rimforge": _stdio_launch()}},
+        "cursor": {
+            "mcpServers": {
+                "rimforge": {"url": base, "headers": {"Authorization": auth}}
+            }
+        },
+        "cherry_studio": {
             "mcpServers": {
                 "rimforge": {
-                    "command": "RimForge.exe",
-                    "args": ["serve-mcp"],
+                    "type": "streamableHttp",
+                    "url": base,
+                    "headers": {"Authorization": auth},
                 }
             }
         },
-        "http": {
-            "mcpServers": {
+        "vscode": {
+            "servers": {
                 "rimforge": {
-                    "type": "streamable-http",
-                    "url": f"http://127.0.0.1:{port}/mcp",
+                    "type": "http",
+                    "url": base,
+                    "headers": {"Authorization": auth},
                 }
             }
         },
+        "claude_code": f'claude mcp add --transport http rimforge {base} --header "Authorization: {auth}"',
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
@@ -85,6 +104,7 @@ def cmd_serve_mcp(args: argparse.Namespace) -> int:
     from .api.bridge import Bridge
     from .mcp import server as mcp_server
     from .mcp.auth import KeyStore
+    from .mcp.stdio_status import StdioStatus
     from .tools.registry import ToolScope
 
     bridge = Bridge()
@@ -112,13 +132,74 @@ def cmd_serve_mcp(args: argparse.Namespace) -> int:
             required_key=plaintext or None,
         )
         return 0
-    asyncio.run(mcp_server.run_stdio(registry, scopes))
+    status = StdioStatus(_app_root())
+    status.start()
+    try:
+        asyncio.run(mcp_server.run_stdio(registry, scopes, audit_hook=status.touch))
+    finally:
+        status.stop()
     return 0
+
+
+PACKAGE_FLAGS = (
+    ("skip_ui", "-SkipUi"),
+    ("skip_exe", "-SkipExe"),
+    ("skip_installer", "-SkipInstaller"),
+    ("no_sync", "-NoSync"),
+    ("clean", "-Clean"),
+)
+
+
+def _find_powershell() -> str | None:
+    """package.ps1 面向 Windows PowerShell 5.1+,pwsh 7 兼容则优先复用已装的。"""
+    for name in ("powershell", "pwsh"):
+        found = shutil.which(name)
+        if found:
+            return found
+    fallback = (
+        Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+        / "System32"
+        / "WindowsPowerShell"
+        / "v1.0"
+        / "powershell.exe"
+    )
+    return str(fallback) if fallback.exists() else None
+
+
+def cmd_package(args: argparse.Namespace) -> int:
+    """一键打包(开发环境):转调根目录 package.ps1,产物与开关见该脚本头注释。"""
+    if sys.platform != "win32":
+        print("package 仅支持 Windows。", file=sys.stderr)
+        return 1
+    script = ROOT / "package.ps1"
+    if not script.exists():
+        print(f"missing {script}(打包脚本在仓库根目录,frozen 版不带)", file=sys.stderr)
+        return 1
+    powershell = _find_powershell()
+    if not powershell:
+        print("未找到 PowerShell(powershell.exe / pwsh.exe)。", file=sys.stderr)
+        return 1
+    switches = [flag for name, flag in PACKAGE_FLAGS if getattr(args, name, False)]
+    command = [
+        powershell,
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(script),
+        *switches,
+    ]
+    print("$ " + " ".join(command), flush=True)
+    return subprocess.call(command, cwd=ROOT)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
     from .api.desktop import run_desktop
+    from .core.single_instance import acquire_single_instance
 
+    if not acquire_single_instance():
+        print("RimForge 已在运行：请切到已打开的窗口，或先关闭它。", file=sys.stderr)
+        return 1
     return run_desktop(debug=bool(args.debug))
 
 
@@ -163,6 +244,10 @@ def _report_fatal(exc: BaseException) -> None:
 
 
 def _launch_desktop() -> int:
+    from .core.single_instance import acquire_single_instance
+
+    if not acquire_single_instance():
+        return 1
     try:
         from .api.desktop import run_desktop
 
@@ -190,6 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     config = sub.add_parser("mcp-config", help="print client configuration snippets")
     config.add_argument("--port", default="18971", help="HTTP port")
+    config.add_argument("--key", default="", help="rfk_ key to embed in HTTP snippets (optional)")
     config.set_defaults(func=cmd_mcp_config)
 
     doctor = sub.add_parser("doctor", help="print environment and dependency status")
@@ -198,12 +284,35 @@ def build_parser() -> argparse.ArgumentParser:
     inventory = sub.add_parser("inventory", help="extract the three-project feature inventory")
     inventory.set_defaults(func=cmd_inventory)
 
+    package = sub.add_parser("package", help="one-click packaging: calls package.ps1 (uv sync → UI → exe → installer)")
+    package.add_argument("--skip-ui", action="store_true", help="跳过前端构建")
+    package.add_argument("--skip-exe", action="store_true", help="跳过 PyInstaller 打包")
+    package.add_argument("--skip-installer", action="store_true", help="跳过 Inno Setup 安装包")
+    package.add_argument("--no-sync", action="store_true", help="跳过 uv sync --all-extras")
+    package.add_argument("--clean", action="store_true", help="先清理旧的 build/ 与 dist/RimForge.exe")
+    package.set_defaults(func=cmd_package)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
+    argv = list(argv)
+    # deeplink(SJMCL 协作语义):OS 以 rimforge:// 参数拉起;单实例占用时转发后退出
+    deeplink_url = next((arg for arg in argv if str(arg).lower().startswith("rimforge://")), "")
+    if deeplink_url:
+        from .core.single_instance import acquire_single_instance
+        from .services.deeplink import store_pending
+
+        argv = [arg for arg in argv if arg != deeplink_url]
+        if not acquire_single_instance():
+            store_pending(_app_root() / "data", deeplink_url)
+            print("RimForge 已在运行：链接已转发给主窗口。", file=sys.stderr)
+            return 0
+        store_pending(_app_root() / "data", deeplink_url)  # 拥有者也走文件,UI 统一消费
+        if not argv:
+            return _launch_desktop()
     if not argv:
         # Double-clicked: open the desktop window directly, like RimCrow/RimSort.
         return _launch_desktop()

@@ -53,6 +53,7 @@ def parse_about(about_path: Path, source: str) -> dict[str, object] | None:
         "name": _text(root, "name") or about_path.parent.parent.name,
         "author": _text(root, "author"),
         "version": versions[-1] if versions else "",
+        "supported_versions": versions,
         "description": _text(root, "description"),
         "source": source,
         "dependencies": _referenced(root, "modDependencies"),
@@ -91,6 +92,12 @@ def scan_mods(
             about = folder / "About" / "About.xml"
             mod = parse_about(about, source) if about.exists() else None
             if mod is not None:
+                # 本地模组没有 ACF 元数据:目录 mtime 充当「修改时间」(RimSort 列头语义);
+                # 工坊模组由 _workspace_mod 里的 ACF timeupdated 优先覆盖。
+                try:
+                    mod["updated_at"] = int(folder.stat().st_mtime)
+                except OSError:
+                    mod["updated_at"] = 0
                 mods[str(mod["package_id"])] = mod
             elif max_depth > 0:
                 scan_dir(folder, source, max_depth - 1)

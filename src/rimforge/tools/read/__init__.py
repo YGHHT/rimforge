@@ -12,8 +12,11 @@ from ...core.models import EffectiveRules, Mod, ModRule
 from ...core.rules import merge_rules, rules_from_mod
 from ...core.sorter import build_issues_payload, sort_mods
 from ...core.tokens import normalize_package_id
+from ...services.harmony_scan import scan_mods as scan_harmony
 from ...services.logs import parse_log_text, summarize_errors
+from ...services.mod_categories import CATEGORIES, classify_mods
 from ...services.snapshots import SnapshotService
+from ...services.texture_conflicts import find_texture_conflicts
 
 
 class GetActiveModListArgs(BaseModel):
@@ -65,6 +68,10 @@ class GetAliasBriefArgs(BaseModel):
 
 class GetLanguagePacksArgs(BaseModel):
     pass
+
+
+class TextureConflictsArgs(BaseModel):
+    limit: int = Field(default=100, ge=1, le=500)
 
 
 class ReadContext:
@@ -314,6 +321,32 @@ def register_read_tools(
         return {"items": list(packs.values()), "count": len(packs)}
 
 
+    def get_harmony_report() -> dict[str, Any]:
+        """Read Harmony patch targets from active mod DLLs (read-only)."""
+        active = {pid: context.mods[pid] for pid in context.active_ids if pid in context.mods}
+        return scan_harmony(active)
+
+    def get_mod_categories() -> dict[str, Any]:
+        """Classify mods from what they ship (loaders/libraries/patches/...)."""
+        values = classify_mods(context.mods)
+        return {
+            "items": [
+                {
+                    "package_id": pid,
+                    "category": category,
+                    "label": CATEGORIES.get(category, category),
+                }
+                for pid, category in values.items()
+            ],
+            "categories": CATEGORIES,
+        }
+
+    def get_texture_conflicts(limit: int = 100) -> dict[str, Any]:
+        """Same relative texture path shipped by more than one active mod."""
+        active = {pid: context.mods[pid] for pid in context.active_ids if pid in context.mods}
+        items = find_texture_conflicts(active, limit=limit)
+        return {"items": items, "count": len(items)}
+
     def get_group_mods(group_name: str) -> dict[str, Any]:
         if context.groups is None:
             raise RimForgeError(ErrorCode.NOT_FOUND, "groups are not wired into this context")
@@ -364,6 +397,29 @@ def register_read_tools(
             ),
             handler=get_language_packs,
             input_model=GetLanguagePacksArgs,
+            scopes=read_only,
+        ),
+        ToolSpec(
+            name="get_harmony_report",
+            description=(
+                "Read Harmony patch targets from active mod DLLs without running them. "
+                "Returns patches, same-method conflicts and conservative loadAfter hints "
+                "where the patched type belongs to another installed mod."
+            ),
+            handler=get_harmony_report,
+            scopes=read_only,
+        ),
+        ToolSpec(
+            name="get_mod_categories",
+            description="Classify mods from their contents (loaders, game, libraries, content, patches, textures, interface, performance).",
+            handler=get_mod_categories,
+            scopes=read_only,
+        ),
+        ToolSpec(
+            name="get_texture_conflicts",
+            description="List textures shipped at the same relative path by more than one active mod.",
+            handler=get_texture_conflicts,
+            input_model=TextureConflictsArgs,
             scopes=read_only,
         ),
     ]

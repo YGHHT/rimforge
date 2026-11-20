@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core.errors import ErrorCode, RimForgeError
+from ..core.platform import CREATE_NO_WINDOW
 
 TODDS_GITHUB_API = "https://api.github.com/repos/todds-encoder/todds/releases/latest"
 TODDS_ASSET_PREFIX = "todds_Windows_"
@@ -844,6 +845,7 @@ class TexturePipeline:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                creationflags=CREATE_NO_WINDOW,
             )
             assert process.stdout is not None
             self._pump_todds_output(process, task, timeout)

@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-import urllib.request
 from typing import Any
+
+from .http_client import fetch
 
 API_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"
 BATCH_SIZE = 100
@@ -31,12 +32,17 @@ def query_published_files(
         for index, wid in enumerate(batch):
             fields.append((f"publishedfileids[{index}]", wid))
         data = urllib.parse.urlencode(fields).encode("ascii")
-        request = urllib.request.Request(
-            API_URL, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"}
-        )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            raw = fetch(
+                API_URL,
+                data=data,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=timeout,
+                retries=2,
+                backoff=0.8,
+                min_interval=3.0,
+            )
+            payload = json.loads(raw.decode("utf-8"))
         except (OSError, ValueError):
             continue
         for item in payload.get("response", {}).get("publishedfiledetails", []):

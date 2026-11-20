@@ -38,10 +38,13 @@ from ..core.diagnosis import diagnose_load_order
 from ..core.errors import ErrorCode, RimForgeError
 from ..core.models import EffectiveRules, Mod, ModRule, ModSource, RuleSource, RuleType
 from ..core.plan import ChangePlan, PlanStatus, PlanStore, diff_orders
+from ..core.platform import CREATE_NO_WINDOW
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
-from ..core.sorter import build_issues_payload, sort_mods
+from ..core.sorter import KNOWN_TIER_ZERO_MODS, build_issues_payload, sort_mods
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
+from ..mcp.stdio_status import read_clients as read_stdio_clients
+from ..mcp.stdio_status import stop_clients as stop_stdio_clients
 from ..services import instance_ops
 from ..services.alias_drafts import AliasDraftStore
 from ..services.audit import AuditStore
@@ -59,6 +62,8 @@ from ..services.game_paths import GamePaths
 from ..services.game_paths import detect as detect_game_paths
 from ..services.git_source import GitSourceService
 from ..services.groups import GroupStore
+from ..services.harmony_scan import scan_mods as scan_harmony
+from ..services.interlocks import InterlockStore
 from ..services.language_packs import LanguagePackService, tighten_language_packs
 from ..services.load_order import LoadOrderStore, read_mods_config, version_token, write_mods_config
 from ..services.load_order_formats import export_load_order as export_order_text
@@ -71,17 +76,24 @@ from ..services.logs import (
     parse_log_text,
     summarize_errors,
 )
+from ..services.mod_categories import CATEGORIES, classify_mods
+from ..services.mod_names import ModNamesOverlay
 from ..services.mods_scan import scan_mods
 from ..services.multiplayer_compat import MultiplayerCompatService
+from ..services.previews import find_preview_image
 from ..services.profiles import InstanceStore
 from ..services.rentry import share_text
 from ..services.residue import scan_residue
 from ..services.rules_db import RulesDbService
+from ..services.saves import list_saves as list_save_files
+from ..services.saves import read_save_meta
+from ..services.scan_ignore import ScanIgnoreStore
 from ..services.share_code import decode as decode_share_code
 from ..services.share_code import encode as encode_share_code
 from ..services.snapshots import SnapshotService
 from ..services.steam_web import compare_updates, query_published_files
 from ..services.steamcmd import SteamCmdService
+from ..services.texture_conflicts import find_texture_conflicts, preview_data_url
 from ..services.texture_pipeline import TexturePipeline, sanitize_options
 from ..services.user_data import UserDataStore
 from ..services.user_rules import UserRulesStore
@@ -89,6 +101,7 @@ from ..tools.read import ReadContext, register_read_tools
 from ..tools.write import WriteContext, register_write_tools
 
 LOG_READ_CAP = 2_000_000
+PREVIEW_CACHE_LIMIT = 24
 SEARCH_TIME_BUDGET = 8.0
 SEARCH_FILE_CAP = 30_000
 SEARCH_FILE_SIZE = 512_000
@@ -162,16 +175,20 @@ class Bridge:
         self.settings_path = self.root / "data" / "settings.json"
         self.paths: GamePaths | None = detect_game_paths(self.get_setting("paths") or None)
         self.broken_mods: list[str] = []
+        self.game_version = ""
+        self.scan_ignore = ScanIgnoreStore(self.root / "data" / "scan_ignore.json")
         self.keystore = KeyStore(self.root / "data" / "mcp_keys.json")
         self.user_rules = UserRulesStore(self.root / "data" / "user_rules.json")
         self.instances = InstanceStore(self.root / "data" / "profiles.json")
         self.groups = GroupStore(self.root / "data" / "groups.json")
+        self.interlocks = InterlockStore(self.root / "data" / "interlocks.json")
         self.collections = CollectionStore(self.root / "data" / "collections.json")
         self.audit = AuditStore(self.root / "data" / "mcp_audit.json")
         self.rules_db = RulesDbService(self.root / "data")
         self.user_data = UserDataStore(self.root / "data" / "user_data.json")
         self.error_history = ErrorHistoryStore(self.root / "data" / "logs" / "error_history.jsonl")
         self.external_dbs = ExternalDbManager(self.root / "data")
+        self.mod_names_overlay = ModNamesOverlay(self.root / "data" / "mod_names_overlay.json")
         self.git_sources = GitSourceService(self.root / "data" / "mod_sources.json", self.paths.mods_dir if self.paths else None)
         self.steamcmd = SteamCmdService(self.root / "data")
         self.texture = TexturePipeline(self.root / "data")
@@ -188,6 +205,10 @@ class Bridge:
         self.lock = threading.RLock()
         self.scan_state = "ready"  # pending | scanning | ready
         self._write_generation = 0
+        self._watch_state: dict[str, int] = {}
+        self._bisect: dict[str, Any] | None = None
+        self._harmony_report: dict[str, Any] | None = None
+        self._harmony_rules: dict[str, list[ModRule]] = {}
 
         if self.paths is not None and self.paths.usable:
             self.mode = "real"
@@ -300,6 +321,7 @@ class Bridge:
                     write_mods_config(self.mods_config, self.active_ids)
                 except OSError:
                     return
+                self._note_config_write()
                 self._write_generation += 1
         self.save_settings({"temp_ids": []})
 
@@ -419,6 +441,8 @@ class Bridge:
             lists = [rules_from_mod(mod)]
             if pid in user:
                 lists.append(user[pid])
+            if pid in self._harmony_rules:
+                lists.append(self._harmony_rules[pid])
             rules[pid] = merge_rules(pid, lists)
         return rules
 
@@ -546,6 +570,36 @@ class Bridge:
             "broken": len(self.broken_mods),
         }
 
+    def _note_config_write(self) -> None:
+        """自写 ModsConfig.xml 后同步 watch 基线,避免 watch_state 把自己误报成外部变化。"""
+        with contextlib.suppress(OSError):
+            self._watch_state["mods_config"] = int(self.mods_config.stat().st_mtime_ns)
+
+    def watch_state(self) -> dict[str, Any]:
+        """Cheap mtime watch for external changes; the first call is a baseline."""
+        if self.paths is None:
+            return {"changes": []}
+        targets = {
+            "mods_config": self.mods_config,
+            "saves": self.paths.saves_dir,
+            "mods": self.paths.mods_dir,
+            "workshop": self.paths.workshop_dir,
+        }
+        current: dict[str, int] = {}
+        for key, path in targets.items():
+            if path is None:
+                continue
+            try:
+                current[key] = int(path.stat().st_mtime_ns)
+            except OSError:
+                continue
+        changes = [
+            key for key, stamp in current.items()
+            if key in self._watch_state and self._watch_state[key] != stamp
+        ]
+        self._watch_state = current
+        return {"changes": changes}
+
     def apply_paths(self, overrides: dict[str, Any]) -> dict[str, Any]:
         """Persist manual path overrides and switch to them immediately."""
         clean = {
@@ -573,6 +627,8 @@ class Bridge:
             self.mods_config.parent.mkdir(parents=True, exist_ok=True)
             write_mods_config(self.mods_config, [], version="")
         self.order_store = LoadOrderStore(self.mods_config)
+        # 路径变了,watch 基线一并作废(同 switch_instance)
+        self._watch_state = {}
         # 诊断页只吃真实日志：游戏还没跑过就没有 Player.log，保持空即可
         self.log_files = {}
         for name in ("Player.log", "Player-prev.log"):
@@ -648,6 +704,8 @@ class Bridge:
             parsed = read_mods_config(self.mods_config)
         except Exception:
             return
+        with self.lock:
+            self.game_version = parsed.version
         for entry in parsed.active_ids:
             pid = self._resolve_entry(entry)
             resolved.append(pid if pid else entry)
@@ -668,6 +726,7 @@ class Bridge:
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=CREATE_NO_WINDOW,
             ).stdout
         except (OSError, subprocess.TimeoutExpired, ValueError):
             return False
@@ -688,6 +747,7 @@ class Bridge:
             "game_running": self._game_process_running(),
             "activity": activity,
             "scan_state": self.scan_state,
+            "game_version": self.game_version,
         }
 
     # ---- 多人联机兼容检测(RimCrow 语义,默认关闭) ----
@@ -831,12 +891,26 @@ class Bridge:
         if self.paths is None:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未检测到游戏"}}
         exe = self.paths.game_exe()
-        if exe is None:
-            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "未找到 RimWorldWin64.exe"}}
         # 启动前自动补齐贴图输出(可选开关;同步执行完再启动,避免游戏读文件时 todds 同时写)
         texture_run = self._texture_auto_before_launch()
-        subprocess.Popen([str(exe)], cwd=str(self.paths.game_dir))
-        result: dict[str, Any] = {"ok": True, "exe": str(exe)}
+        if exe is None:
+            # RimSort 语义:直启不可用时回落 Steam 协议(steam://rungameid/294100),
+            # Steam 接管启动(DRM 校验/云存档/覆盖层都正常);仅判定为 Steam 安装才走此路
+            if self.paths.game_dir is not None and "steamapps" in str(self.paths.game_dir).lower():
+                self._open_steam_protocol("steam://rungameid/294100")
+                result: dict[str, Any] = {
+                    "ok": True,
+                    "method": "steam_protocol",
+                    "message": "未找到游戏可执行文件,已通过 Steam 协议启动",
+                }
+            else:
+                return {
+                    "ok": False,
+                    "error": {"code": "NOT_FOUND", "message": "未找到游戏可执行文件(RimWorldWin64.exe / RimWorld.exe)"},
+                }
+        else:
+            subprocess.Popen([str(exe)], cwd=str(self.paths.game_dir))
+            result = {"ok": True, "exe": str(exe)}
         if texture_run is not None:
             result["texture_run"] = {
                 "status": texture_run.get("status"),
@@ -844,56 +918,137 @@ class Bridge:
             }
         return result
 
+    @staticmethod
+    def _open_steam_protocol(uri: str) -> None:
+        """打开 steam:// 协议 URI(Windows 走系统关联;其余平台交给 open/xdg-open)。"""
+        if sys.platform == "win32":
+            os.startfile(uri)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", uri])
+        else:
+            subprocess.Popen(["xdg-open", uri])
+
     # ---- sorting page ----
+
+    def _workspace_mod(
+        self, pid: str, raw: dict[str, Any], acf: dict[str, dict[str, str]]
+    ) -> dict[str, Any]:
+        source = str(raw.get("source") or "local")
+        path = str(raw.get("path") or "")
+        workshop_id = str(raw.get("workshop_id") or "")
+        if not workshop_id and source == "workshop" and path:
+            candidate = Path(path).name
+            if candidate.isdigit():
+                workshop_id = candidate
+        meta = acf.get(workshop_id, {})
+        return {
+            "packageId": pid,
+            "name": raw.get("name", pid),
+            "author": raw.get("author", ""),
+            "version": raw.get("version", ""),
+            "description": raw.get("description", ""),
+            "source": source,
+            "path": path,
+            "previewPath": raw.get("preview_path", ""),
+            "workshopId": workshop_id,
+            "size": int(meta.get("size") or raw.get("size") or 0),
+            "updatedAt": int(meta.get("timeupdated") or raw.get("updated_at") or 0),
+            "dependencies": raw.get("dependencies", []),
+            "loadAfter": raw.get("load_after", []),
+            "loadBefore": raw.get("load_before", []),
+            "incompatibleWith": raw.get("incompatible_with", []),
+        }
 
     def get_workspace(self) -> dict[str, Any]:
         from ..core.tokens import to_token
 
+        acf = (
+            _parse_workshop_acf(self.paths.workshop_dir)
+            if self.paths is not None and self.paths.workshop_dir is not None
+            else {}
+        )
         items: list[dict[str, Any]] = []
         with self.lock:
             for index, pid in enumerate(self.active_ids):
                 mod = self.mods.get(pid) or {}
-                items.append(
-                    {
-                        "packageId": pid,
-                        "name": mod.get("name", pid),
-                        "author": mod.get("author", ""),
-                        "version": mod.get("version", ""),
-                        "source": mod.get("source", "local"),
-                        "path": mod.get("path", ""),
-                        "dependencies": mod.get("dependencies", []),
-                        "loadAfter": mod.get("load_after", []),
-                        "loadBefore": mod.get("load_before", []),
-                        "incompatibleWith": mod.get("incompatible_with", []),
-                        "position": index + 1,
-                        "token": to_token(pid, mod.get("source", "local")),
-                        "errorCount": 0,
-                        "warningCount": 0,
-                    }
-                )
+                payload = self._workspace_mod(pid, mod, acf)
+                payload["position"] = index + 1
+                payload["token"] = to_token(pid, mod.get("source", "local"))
+                payload["errorCount"] = 0
+                payload["warningCount"] = 0
+                items.append(payload)
         return {"items": items, "count": len(items)}
 
     def get_inactive_mods(self) -> dict[str, Any]:
         """Installed mods that are not in the active list."""
+        acf = (
+            _parse_workshop_acf(self.paths.workshop_dir)
+            if self.paths is not None and self.paths.workshop_dir is not None
+            else {}
+        )
         with self.lock:
             active = set(self.active_ids)
             items = [
-                {
-                    "packageId": pid,
-                    "name": raw.get("name", pid),
-                    "author": raw.get("author", ""),
-                    "version": raw.get("version", ""),
-                    "source": raw.get("source", "local"),
-                    "path": raw.get("path", ""),
-                    "dependencies": raw.get("dependencies", []),
-                    "loadAfter": raw.get("load_after", []),
-                    "loadBefore": raw.get("load_before", []),
-                    "incompatibleWith": raw.get("incompatible_with", []),
-                }
+                self._workspace_mod(pid, raw, acf)
                 for pid, raw in sorted(self.mods.items())
                 if pid not in active
             ]
         return {"items": items, "count": len(items)}
+
+    def mod_categories(self) -> dict[str, Any]:
+        """Best-effort categories from the files a mod ships."""
+        with self.lock:
+            mods = dict(self.domain_mods)
+        values = classify_mods(mods)
+        return {
+            "items": [
+                {
+                    "package_id": pid,
+                    "category": category,
+                    "label": CATEGORIES.get(category, category),
+                }
+                for pid, category in values.items()
+            ],
+            "categories": CATEGORIES,
+        }
+
+    def _apply_harmony_rules(self) -> int:
+        report = self._harmony_report or {}
+        rules: dict[str, list[ModRule]] = {}
+        for item in report.get("rules", []):
+            rules.setdefault(item["package_id"], []).append(
+                ModRule(
+                    target_id=item["target_id"],
+                    rule_type=RuleType.LOAD_AFTER,
+                    source=RuleSource.DYNAMIC,
+                    comment=item.get("reason", ""),
+                )
+            )
+        self._harmony_rules = rules
+        return sum(len(items) for items in rules.values())
+
+    def harmony_scan(self, apply_rules: bool = False) -> dict[str, Any]:
+        """Read Harmony patch targets from active mod DLLs (read-only)."""
+        with self.lock:
+            active = {pid: self.domain_mods[pid] for pid in self.active_ids if pid in self.domain_mods}
+        report = scan_harmony(active)
+        self._harmony_report = report
+        if apply_rules and report.get("ok"):
+            report["applied"] = self._apply_harmony_rules()
+        else:
+            report["applied"] = 0
+        report["patch_count"] = len(report.get("patches", []))
+        return report
+
+    def harmony_apply_rules(self) -> dict[str, Any]:
+        if not self._harmony_report:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "先扫描一次 Harmony 补丁"}}
+        applied = self._apply_harmony_rules()
+        return {"ok": True, "applied": applied}
+
+    def harmony_clear_rules(self) -> dict[str, Any]:
+        self._harmony_rules = {}
+        return {"ok": True}
 
     # ---- inventory: workshop ----
 
@@ -1038,8 +1193,15 @@ class Bridge:
         with self.lock:
             active_mods = {pid: self.domain_mods[pid] for pid in self.active_ids if pid in self.domain_mods}
             rules = self._merged_rules(active_mods)
+            chains = self.interlocks.chains()
         strategy = str(self.get_setting("sort_strategy", "weighted-topological"))
-        result = sort_mods(active_mods, rules, strategy=strategy, tier_zero_extra=self._tier_zero_extra())
+        result = sort_mods(
+            active_mods,
+            rules,
+            strategy=strategy,
+            tier_zero_extra=self._tier_zero_extra(),
+            interlocks=chains,
+        )
         payload = build_issues_payload(result)
         payload["before"] = list(self.active_ids)
         # 语言包贴边 (RimCrow language_packs_follow_targets 语义,设置默认关)
@@ -1074,6 +1236,7 @@ class Bridge:
             return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
         snapshot = self.snapshots.create(self.mods_config, reason="apply_sort", source="ui")
         self.order_store.write(sorted_ids)
+        self._note_config_write()
         with self.lock:
             self._write_generation += 1
             self._set_active(sorted_ids)
@@ -1082,10 +1245,286 @@ class Bridge:
     def get_issues(self) -> list[dict[str, Any]]:
         with self.lock:
             rules = self._merged_rules()
-            issues = diagnose_load_order(self.active_ids, self.domain_mods, rules)
+            # 无版本警告库(ModIdsToFix 语义):命中包不再报 version_unsupported
+            try:
+                version_ignore = frozenset(self.external_dbs.get("no_version_warning").load())
+            except RimForgeError:
+                version_ignore = frozenset()
+            issues = diagnose_load_order(self.active_ids, self.domain_mods, rules, self.game_version, version_ignore)
         return [issue.model_dump(mode="json") for issue in issues]
 
+    # ---- deeplink (rimforge:// 协作,SJMCL 语义) ----
+
+    def take_deeplink(self) -> dict[str, Any]:
+        """UI 轮询取走待消费的 deeplink;读后即删,返回解析结果。"""
+        from ..services import deeplink as deeplink_mod
+
+        url = deeplink_mod.take_pending(self.root / "data")
+        parsed = deeplink_mod.parse(url) if url else None
+        return {"ok": True, "url": url, "parsed": parsed}
+
+    # ---- 实例资源总览 (SJMC 实例管理语义) ----
+
+    def resource_overview(self) -> dict[str, Any]:
+        """实例资源总览:存档 / 备份 / 导出 / 日志 / 模组 / 数据库的一次性盘点。"""
+
+        def _dir_size(path: Path | None) -> tuple[int, int]:
+            if path is None or not path.exists():
+                return 0, 0
+            files = 0
+            total = 0
+            try:
+                for item in path.rglob("*"):
+                    if item.is_file():
+                        files += 1
+                        total += item.stat().st_size
+            except OSError:
+                pass
+            return files, total
+
+        saves_dir = self.paths.saves_dir if self.paths else None
+        save_files: list[dict[str, Any]] = []
+        try:
+            save_files = list_save_files(saves_dir, limit=200) if saves_dir else []
+        except RimForgeError:
+            save_files = []
+        saves_count, saves_bytes = _dir_size(saves_dir)
+
+        backups_dir = self.root / "data" / "backups"
+        backups_count, backups_bytes = _dir_size(backups_dir)
+        exports_count, exports_bytes = _dir_size(self.root / "data" / "exports")
+        logs_count, logs_bytes = _dir_size(self.root / "data" / "logs")
+
+        with self.lock:
+            active_count = len(self.active_ids)
+            # 未扫描时 mods 为空,停用数不可为负(显示防御)
+            inactive_count = max(0, len(self.mods) - active_count)
+            broken_count = len(self.broken_mods)
+            game_version = self.game_version
+        databases = self.external_dbs.status_all()
+        rules_status = self.rules_db.status().to_public()
+
+        return {
+            "ok": True,
+            "game_version": game_version,
+            "mods": {
+                "active": active_count,
+                "inactive": inactive_count,
+                "broken": broken_count,
+            },
+            "saves": {
+                "count": saves_count,
+                "bytes": saves_bytes,
+                "latest": save_files[0] if save_files else None,
+            },
+            "backups": {"count": backups_count, "bytes": backups_bytes},
+            "exports": {"count": exports_count, "bytes": exports_bytes},
+            "logs": {"count": logs_count, "bytes": logs_bytes},
+            "databases": {
+                "installed": sum(1 for row in databases if row["installed"]) + (1 if rules_status["installed"] else 0),
+                "total": len(databases) + 1,
+                "rules_entries": rules_status["entry_count"],
+            },
+        }
+
     # ---- diagnostics page ----
+
+    # ---- saves ----
+
+    def _save_dirs(self) -> list[Path]:
+        dirs: list[Path] = []
+        if self.paths is not None:
+            dirs.append(self.paths.saves_dir)
+        profile = Path(os.environ.get("USERPROFILE", str(Path.home())))
+        local_low = profile / "AppData" / "LocalLow" / "Ludeon Studios"
+        if local_low.exists():
+            dirs.extend(local_low.glob("RimWorld*/Saves"))
+        if sys.platform == "darwin":
+            dirs.append(Path.home() / "Library" / "Application Support" / "RimWorld" / "Saves")
+        elif sys.platform.startswith("linux"):
+            dirs.append(
+                Path.home()
+                / ".config"
+                / "unity3d"
+                / "Ludeon Studios"
+                / "RimWorld by Ludeon Studios"
+                / "Saves"
+            )
+        seen: set[str] = set()
+        unique: list[Path] = []
+        for item in dirs:
+            key = str(item).lower()
+            if key not in seen:
+                seen.add(key)
+                unique.append(item)
+        return unique
+
+    def _save_path(self, path: str) -> Path | None:
+        candidate = Path(path).resolve()
+        if candidate.suffix.lower() != ".rws" or not candidate.exists():
+            return None
+        if any(candidate.is_relative_to(folder.resolve()) for folder in self._save_dirs()):
+            return candidate
+        return None
+
+    def list_saves(self) -> dict[str, Any]:
+        dirs = self._save_dirs()
+        saves_dir = next((folder for folder in dirs if folder.exists()), dirs[0] if dirs else Path())
+        return {"items": list_save_files(saves_dir), "path": str(saves_dir)}
+
+    def save_details(self, path: str) -> dict[str, Any]:
+        candidate = self._save_path(path)
+        if candidate is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "存档不存在或不在 Saves 目录"}}
+        raw = read_save_meta(candidate)
+        ids = [str(item) for item in raw["mod_ids"]]
+        resolved: list[str] = []
+        unknown: list[str] = []
+        for entry in ids:
+            pid = self._resolve_entry(entry)
+            if pid and pid not in resolved:
+                resolved.append(pid)
+            elif not pid and entry not in unknown:
+                unknown.append(entry)
+        with self.lock:
+            active = set(self.active_ids)
+        return {
+            "ok": True,
+            "name": candidate.stem,
+            "path": str(candidate),
+            "game_version": raw["game_version"],
+            "mod_ids": ids,
+            "mod_names": raw["mod_names"],
+            "resolved": resolved,
+            "unknown": unknown,
+            "inactive": [pid for pid in resolved if pid not in active],
+        }
+
+    def apply_save_order(self, path: str) -> dict[str, Any]:
+        details = self.save_details(path)
+        if not details.get("ok"):
+            return details
+        resolved = [str(pid) for pid in details["resolved"]]
+        if not resolved:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "这个存档没有可识别的已装模组"}}
+        if self.order_store is None or self.snapshots is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
+        snapshot = self.snapshots.create(
+            self.mods_config, reason=f"save_order:{details['name']}", source="ui"
+        )
+        self.order_store.write(resolved)
+        self._note_config_write()
+        with self.lock:
+            self._write_generation += 1
+            self._set_active(resolved)
+        return {
+            "ok": True,
+            "applied": len(resolved),
+            "unknown": details["unknown"],
+            "snapshot_id": snapshot.snapshot_id,
+        }
+
+    # ---- bisect (二分找坏模组) ----
+
+    def _bisect_public(self, found: str | None = None) -> dict[str, Any]:
+        session = self._bisect or {}
+        candidates = list(session.get("candidates") or [])
+        disabled = list(session.get("disabled") or [])
+        return {
+            "ok": True,
+            "round": int(session.get("round") or 0),
+            "candidates": candidates,
+            "disabled": disabled,
+            "remaining": len(candidates),
+            "active_count": len(self.active_ids),
+            "found": found,
+        }
+
+    def _bisect_apply(self) -> dict[str, Any]:
+        session = self._bisect
+        if session is None or self.order_store is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "没有进行中的二分"}}
+        candidates = list(session["candidates"])
+        half = candidates[: (len(candidates) + 1) // 2]
+        disabled = set(half)
+        new_active = [pid for pid in session["original"] if pid not in disabled]
+        self.order_store.write(new_active)
+        self._note_config_write()
+        with self.lock:
+            self._write_generation += 1
+            self._set_active(new_active)
+        session["disabled"] = half
+        session["round"] = int(session.get("round") or 0) + 1
+        return self._bisect_public()
+
+    def _bisect_restore(self) -> None:
+        session = self._bisect
+        if session is None:
+            return
+        original = [str(pid) for pid in session.get("original") or []]
+        if self.order_store is not None:
+            self.order_store.write(original)
+            self._note_config_write()
+            with self.lock:
+                self._write_generation += 1
+                self._set_active(original)
+        self._bisect = None
+
+    def bisect_start(self) -> dict[str, Any]:
+        if self.order_store is None or self.snapshots is None:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
+        if self._bisect is not None:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "已有进行中的二分，先取消"}}
+        with self.lock:
+            active = list(self.active_ids)
+        candidates = [
+            pid for pid in active
+            if pid not in KNOWN_TIER_ZERO_MODS and not pid.startswith("ludeon.")
+        ]
+        if len(candidates) < 2:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "启用列表里可二分的模组不足 2 个"}}
+        snapshot = self.snapshots.create(self.mods_config, reason="bisect_start", source="ui")
+        self._bisect = {
+            "original": active,
+            "candidates": candidates,
+            "disabled": [],
+            "round": 0,
+            "snapshot_id": snapshot.snapshot_id,
+        }
+        payload = self._bisect_apply()
+        payload["snapshot_id"] = snapshot.snapshot_id
+        return payload
+
+    def bisect_step(self, still_broken: bool) -> dict[str, Any]:
+        session = self._bisect
+        if session is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "没有进行中的二分"}}
+        candidates = list(session["candidates"])
+        disabled = set(session.get("disabled") or [])
+        if still_broken:
+            candidates = [pid for pid in candidates if pid in disabled]
+        else:
+            candidates = [pid for pid in candidates if pid not in disabled]
+        session["candidates"] = candidates
+        if len(candidates) == 1:
+            found = candidates[0]
+            self._bisect_restore()
+            return {"ok": True, "found": found, "restored": True, "remaining": 1}
+        if not candidates:
+            self._bisect_restore()
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "二分没有收敛（报告互相矛盾）"}, "restored": True}
+        return self._bisect_apply()
+
+    def bisect_cancel(self) -> dict[str, Any]:
+        self._bisect_restore()
+        return {"ok": True, "restored": True}
+
+    def bisect_status(self) -> dict[str, Any]:
+        if self._bisect is None:
+            return {"ok": True, "active": False}
+        payload = self._bisect_public()
+        payload["active"] = True
+        return payload
 
     def get_log_files(self) -> list[dict[str, Any]]:
         return [{"name": name, "size_chars": len(text)} for name, text in sorted(self.log_files.items())]
@@ -1134,6 +1573,7 @@ class Bridge:
         if self.order_store is None or self.snapshots is None:
             return {"ok": False, "error": {"code": "IO_ERROR", "message": "no snapshot store"}}
         safety = self.snapshots.restore(snapshot_id, self.mods_config)
+        self._note_config_write()
         parsed = read_mods_config(self.mods_config)
         self._set_active(parsed.active_ids)
         return {"ok": True, "safety_snapshot_id": safety.snapshot_id, "active_ids": list(self.active_ids)}
@@ -1206,6 +1646,7 @@ class Bridge:
                 self.mods_config, reason=f"confirm_plan:{plan_id}", source="ui"
             )
             self.order_store.write(consumed.after)
+            self._note_config_write()
             # 内存态同步:UI 各处(activeMods/徽标)立即反映新顺序
             parsed = read_mods_config(self.mods_config)
             self._set_active(parsed.active_ids)
@@ -1434,6 +1875,8 @@ class Bridge:
                 return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"ModsConfig.xml 不存在: {instance.config_path}"}}
         self.mods_config = config
         self.order_store = LoadOrderStore(config)
+        # 新环境是不同的文件:重置 watch 基线,否则下次轮询把旧基线当"外部变化"误报
+        self._watch_state = {}
         # 切换后重新检测路径可用性，更新 mode（mode 只反映游戏接入状态）
         detected = detect_game_paths(self.get_setting("paths") or None)
         if detected and detected.usable:
@@ -1489,6 +1932,22 @@ class Bridge:
                 seen.add(pid)
                 ids.append(pid)
         return {"ok": True, "ids": ids, "missing": missing, "group": group.to_public()}
+
+    # ---- interlocks (联锁) ----
+
+    def list_interlocks(self) -> dict[str, Any]:
+        return {"items": [item.to_public() for item in self.interlocks.list()]}
+
+    def create_interlock(self, name: str, chain: list[str]) -> dict[str, Any]:
+        try:
+            item = self.interlocks.create(name, list(chain))
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        return {"ok": True, "interlock": item.to_public()}
+
+    def delete_interlock(self, interlock_id: str) -> dict[str, Any]:
+        return {"ok": self.interlocks.remove(interlock_id)}
 
     # ---- temporary mods (临时) ----
 
@@ -1585,7 +2044,12 @@ class Bridge:
         return Path(path) if path else None
 
     def get_mod_preview(self, package_id: str) -> dict[str, Any]:
-        """Return the mod's About/Preview image as a data URL (cached)."""
+        """Return the mod's original About/Preview image as a data URL.
+
+        The detail panel shows this image at ~280 px, so serving the original
+        file matters: the old path reused a 96 px list thumbnail and looked
+        blurry. The cache is capped because each entry can be ~1-2 MB of base64.
+        """
         with self.lock:
             cached: dict[str, Any] | None = self._preview_cache.get(package_id)
             if cached is not None:
@@ -1593,24 +2057,29 @@ class Bridge:
         base = self._mod_dir(package_id)
         result: dict[str, Any] = {"ok": False, "note": "该模组没有本地目录"}
         if base is not None:
-            about = base / "About"
-            for name in ("Preview.png", "Preview.jpg", "Preview.jpeg"):
-                candidate = about / name
-                if not candidate.exists():
-                    continue
+            candidate = find_preview_image(base)
+            if candidate is None:
+                result = {"ok": False, "note": "无预览图"}
+            else:
                 try:
                     size = candidate.stat().st_size
-                    if size > 8_000_000:
+                    if size > 12_000_000:
                         result = {"ok": False, "note": "预览图过大"}
-                        break
-                    mime = "image/png" if candidate.suffix.lower() == ".png" else "image/jpeg"
-                    encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
-                    result = {"ok": True, "data_url": f"data:{mime};base64,{encoded}"}
+                    else:
+                        mime = {
+                            ".png": "image/png",
+                            ".jpg": "image/jpeg",
+                            ".jpeg": "image/jpeg",
+                            ".webp": "image/webp",
+                        }.get(candidate.suffix.lower(), "application/octet-stream")
+                        encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
+                        result = {
+                            "ok": True,
+                            "data_url": f"data:{mime};base64,{encoded}",
+                            "path": str(candidate),
+                        }
                 except OSError:
                     result = {"ok": False, "note": "读取失败"}
-                break
-            else:
-                result = {"ok": False, "note": "无预览图"}
         # use-this-instead 替代建议(K 批):独立小卡数据,不进诊断 Issue(§7.2 出口边界)
         alternatives = self._mod_alternatives(package_id)
         if alternatives:
@@ -1618,6 +2087,8 @@ class Bridge:
         with self.lock:
             if not hasattr(self, "_preview_cache"):
                 self._preview_cache = {}
+            if len(self._preview_cache) >= PREVIEW_CACHE_LIMIT:
+                self._preview_cache.clear()
             self._preview_cache[package_id] = result
         return result
 
@@ -1754,6 +2225,17 @@ class Bridge:
             "failed_mods": failed_mods,
             "todds": self.texture.todds_status(),
         }
+
+    def texture_conflicts(self, preview: bool = False) -> dict[str, Any]:
+        """Same relative texture path shipped by more than one active mod."""
+        with self.lock:
+            active = {pid: self.domain_mods[pid] for pid in self.active_ids if pid in self.domain_mods}
+        items = find_texture_conflicts(active)
+        if preview:
+            for item in items[:20]:
+                for mod in item["mods"][:4]:
+                    mod["preview"] = preview_data_url(Path(mod["path"]))
+        return {"items": items, "count": len(items)}
 
     def texture_generate_start(self, package_ids: list[str] | None = None) -> dict[str, Any]:
         ids = [str(pid) for pid in (package_ids or []) if str(pid).strip()]
@@ -1962,12 +2444,16 @@ class Bridge:
             and self.mcp_thread.is_alive()
             and not getattr(self.mcp_server, "should_exit", False)
         )
+        stdio_clients = read_stdio_clients(self.root)
         return {
             "enabled": self.mcp_server is not None,
             "running": running,
             "port": self.mcp_port,
             "host": "127.0.0.1",
             "keys": len([key for key in self.keystore.list() if key.active]),
+            "stdio_clients": stdio_clients,
+            "stdio_running": bool(stdio_clients),
+            "stdio_calls": sum(int(item.get("calls") or 0) for item in stdio_clients),
         }
 
     def mcp_start_service(self, port: int = 18971) -> dict[str, Any]:
@@ -2005,6 +2491,25 @@ class Bridge:
         self.mcp_thread = None
         return {"ok": True}
 
+    def shutdown(self) -> None:
+        """Stop background services before the desktop process goes away.
+
+        The web view and the bridge live in one PyInstaller process; any
+        non-daemon helper (MCP HTTP thread, log tails) can otherwise keep
+        ``RimForge.exe`` alive after the window is gone. Idempotent.
+        """
+        with self.lock:
+            tails = list(self._log_tails.values())
+            self._log_tails.clear()
+        for tail in tails:
+            with contextlib.suppress(Exception):
+                tail.stop()
+        if bool(self.get_setting("stop_stdio_on_exit", True)):
+            with contextlib.suppress(Exception):
+                stop_stdio_clients(self.root, Path(sys.executable))
+        with contextlib.suppress(Exception):
+            self.mcp_stop_service()
+
     def mcp_list_keys(self) -> dict[str, Any]:
         return {"items": [key.to_public() for key in self.keystore.list()]}
 
@@ -2018,14 +2523,47 @@ class Bridge:
 
     # ---- settings / snippets ----
 
-    def get_mcp_snippets(self, port: int = 18971) -> dict[str, Any]:
+    def mcp_client_launch(self) -> dict[str, Any]:
+        """Return the exact command a stdio MCP client should launch."""
+        if getattr(sys, "frozen", False):
+            return {"command": str(Path(sys.executable).resolve()), "args": ["serve-mcp"]}
+        return {"command": sys.executable, "args": ["-m", "rimforge.cli", "serve-mcp"]}
+
+    def get_mcp_snippets(self, port: int = 18971, key: str = "") -> dict[str, Any]:
+        base = f"http://127.0.0.1:{port}/mcp"
+        auth = f"Bearer {key.strip() or 'rfk_...'}"
+        launch = self.mcp_client_launch()
         return {
-            "stdio": {"mcpServers": {"rimforge": {"command": "RimForge.exe", "args": ["serve-mcp"]}}},
+            "stdio": {"mcpServers": {"rimforge": launch}},
             "http": {
                 "mcpServers": {
-                    "rimforge": {"type": "streamable-http", "url": f"http://127.0.0.1:{port}/mcp"}
+                    "rimforge": {"url": base, "headers": {"Authorization": auth}}
                 }
             },
+            "cursor": {
+                "mcpServers": {
+                    "rimforge": {"url": base, "headers": {"Authorization": auth}}
+                }
+            },
+            "cherry_studio": {
+                "mcpServers": {
+                    "rimforge": {
+                        "type": "streamableHttp",
+                        "url": base,
+                        "headers": {"Authorization": auth},
+                    }
+                }
+            },
+            "vscode": {
+                "servers": {
+                    "rimforge": {
+                        "type": "http",
+                        "url": base,
+                        "headers": {"Authorization": auth},
+                    }
+                }
+            },
+            "claude_code": f'claude mcp add --transport http rimforge {base} --header "Authorization: {auth}"',
         }
 
     def order_token(self) -> str:
@@ -2095,6 +2633,21 @@ class Bridge:
         except RimForgeError as exc:
             envelope = exc.to_envelope()
             return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+
+    def rules_db_sources(self) -> dict[str, Any]:
+        """社区规则库来源(设置页数据库页签;与 external_db_sources 同源 db_sources.json)。"""
+        return {"ok": True, "items": [self.rules_db.apply_source() | {"label": "社区规则数据库"}]}
+
+    def rules_db_configure(
+        self, mode: str, url: str = "", repo: str = "", local_path: str = "", fallbacks: list[str] | None = None
+    ) -> dict[str, Any]:
+        try:
+            info = self.rules_db.configure(mode, url=url, repo=repo, local_path=local_path, fallbacks=fallbacks)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
+        self._audit_ui(f"rules_db_configure:{mode}")
+        return {"ok": True, "source": info}
 
     def get_community_rules_db(self) -> dict[str, Any]:
         """Community DB rules for the rules page (source-tagged)."""
@@ -2170,7 +2723,32 @@ class Bridge:
         mods_dir = self.paths.mods_dir if self.paths else None
         workshop = self.paths.workshop_dir if self.paths else None
         report = scan_residue(mods_dir, workshop)
-        return {"ok": True, **report.to_public()}
+        ignored = {pid.lower() for pid in self.scan_ignore.items}
+        kept_duplicates = [item for item in report.duplicates if item.package_id.lower() not in ignored]
+        kept_coexisting = [item for item in report.coexisting if item.package_id.lower() not in ignored]
+        hidden = len(report.duplicates) - len(kept_duplicates) + len(report.coexisting) - len(kept_coexisting)
+        public = report.to_public()
+        public["duplicates"] = [item.to_public() for item in kept_duplicates]
+        public["coexisting"] = [item.to_public() for item in kept_coexisting]
+        public["total"] = len(report.orphans) + len(kept_duplicates) + len(kept_coexisting)
+        public["ignored_count"] = hidden
+        public["ignored_ids"] = self.scan_ignore.items
+        return {"ok": True, **public}
+
+    def residue_ignore(self, package_id: str) -> dict[str, Any]:
+        """残留扫描忽略清单(RimSort ignore list 语义):按 package_id 不再提示。"""
+        if not package_id:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "package_id 为空"}}
+        self.scan_ignore.add(package_id)
+        self._audit_ui(f"residue_ignore:{package_id}")
+        return {"ok": True, "ignored": self.scan_ignore.items}
+
+    def residue_unignore(self, package_id: str) -> dict[str, Any]:
+        if not package_id:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "package_id 为空"}}
+        self.scan_ignore.remove(package_id)
+        self._audit_ui(f"residue_unignore:{package_id}")
+        return {"ok": True, "ignored": self.scan_ignore.items}
 
     def delete_residue(self, paths: list[str], confirm: bool = False) -> dict[str, Any]:
         if not confirm:
@@ -2228,26 +2806,10 @@ class Bridge:
         mismatched = [item for item in items if item["status"] == "mismatch"]
         return {"ok": True, "items": items, "mismatch_count": len(mismatched)}
 
-    # ---- thumbnails (批量) ----
-
-    def get_mod_thumbnails(self) -> dict[str, Any]:
-        from ..services.thumbnails import ThumbnailService
-
-        if not hasattr(self, "_thumb_service"):
-            self._thumb_service = ThumbnailService()
-        with self.lock:
-            mods = dict(self.mods)
-        items: dict[str, str] = {}
-        for pid, raw in mods.items():
-            preview = str(raw.get("preview_path") or "")
-            if preview:
-                items[pid] = self._thumb_service.data_url(pid, preview)
-        return {"items": items}
-
     def export_order(self, fmt: str = "text") -> dict[str, Any]:
-        """Serialize the current order. text/json/csv 之外新增六格式。"""
+        """Serialize the current order. text/json/csv 之外新增七格式。"""
         ids = list(self.active_ids)
-        new_formats = ("modlist_xml", "rimpy_xml", "rimsort_json", "workshop_ids", "share_code")
+        new_formats = ("modlist_xml", "rml", "rimpy_xml", "rimsort_json", "workshop_ids", "share_code")
         if fmt in new_formats:
             text = export_order_text(fmt, ids)
             return {"text": text, "count": len(ids), "format": fmt}
@@ -2260,7 +2822,7 @@ class Bridge:
         return {"text": text, "count": len(ids), "format": fmt}
 
     def import_order_v2(self, fmt: str, text: str, apply: bool = False) -> dict[str, Any]:
-        """Import from any of the six interchange formats (dry-run by default)."""
+        """Import from any of the seven interchange formats (dry-run by default)."""
         try:
             ids = import_order_text(fmt, text)
         except RimForgeError as exc:
@@ -2274,10 +2836,26 @@ class Bridge:
                 resolved.append(pid)
             elif not pid and entry not in unknown:
                 unknown.append(entry)
+        if not resolved:
+            detail = f"（{len(unknown)} 项未知）" if unknown else ""
+            return {
+                "ok": False,
+                "error": {"code": "NOT_FOUND", "message": f"清单中没有可识别的模组{detail}"},
+            }
         payload: dict[str, Any] = {"ok": True, "resolved": resolved, "unknown": unknown}
         if apply:
-            self._set_active(resolved)
+            if self.order_store is None or self.snapshots is None:
+                return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
+            snapshot = self.snapshots.create(
+                self.mods_config, reason=f"import_order:{fmt}", source="ui"
+            )
+            self.order_store.write(resolved)
+            self._note_config_write()
+            with self.lock:
+                self._write_generation += 1
+                self._set_active(resolved)
             payload["applied"] = len(resolved)
+            payload["snapshot_id"] = snapshot.snapshot_id
         return payload
 
 
@@ -2339,6 +2917,34 @@ class Bridge:
             envelope = exc.to_envelope()
             return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
         return {"ok": True, **status.to_public()}
+
+    # ---- 模组译名库(第六库 + 个人覆盖层,显示优先级:别名 > 覆盖层 > 库 > 原名) ----
+
+    def mod_names_for(self, package_ids: list[str]) -> dict[str, Any]:
+        """批量译名查询;返回 {pid: 中文名},只含有结果的条目。"""
+        out: dict[str, str] = {}
+        db = self.external_dbs.get("mod_names")
+        for package_id in package_ids or []:
+            pid = str(package_id).strip()
+            if not pid:
+                continue
+            overlay = self.mod_names_overlay.get(pid)
+            if overlay:
+                out[pid] = overlay
+                continue
+            entry = db.entries_for(pid.lower())
+            name = str(entry.get("name") or "").strip() if isinstance(entry, dict) else ""
+            if name:
+                out[pid] = name
+        return {"ok": True, "names": out}
+
+    def mod_names_put(self, package_id: str, name: str) -> dict[str, Any]:
+        """回填个人译名(别名保存联动);空名 = 删除该条覆盖。"""
+        pid = str(package_id or "").strip()
+        if not pid:
+            return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": "packageId 不能为空"}}
+        self.mod_names_overlay.put(pid, str(name or ""))
+        return {"ok": True, "count": self.mod_names_overlay.count()}
 
     def external_db_lookup(self, name: str, package_id: str) -> dict[str, Any]:
         return {"ok": True, "entry": self.external_dbs.get(name).entries_for(package_id)}
@@ -2508,6 +3114,7 @@ def _to_domain_mod(raw: dict[str, Any]) -> Mod:
         load_after=list(raw.get("load_after", [])),
         load_before=list(raw.get("load_before", [])),
         incompatible_with=list(raw.get("incompatible_with", [])),
+        supported_versions=list(raw.get("supported_versions", [])),
     )
 
 

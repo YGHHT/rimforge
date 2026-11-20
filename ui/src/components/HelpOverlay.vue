@@ -54,7 +54,10 @@ const shortcuts = [
   { keys: 'Ctrl+Z', desc: '排序页：撤销' },
   { keys: 'Ctrl+Shift+Z / Ctrl+Y', desc: '排序页：重做' },
   { keys: 'Ctrl+D', desc: '排序页：打开差异对比' },
-  { keys: 'Esc', desc: '关闭本帮助' },
+  { keys: 'Shift+点击 / Ctrl+点击', desc: '排序页/模组页：连选、点选' },
+  { keys: 'Ctrl+A / Ctrl+I', desc: '排序页/模组页：全选 / 反选当前列表' },
+  { keys: '↑ / ↓ / Shift+↑↓', desc: '排序页/模组页：移动焦点 / 扩展选择' },
+  { keys: 'Esc', desc: '关闭本帮助 / 清除列表选择' },
 ]
 
 function close() {

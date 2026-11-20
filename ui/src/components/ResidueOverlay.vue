@@ -31,17 +31,38 @@
               </label>
             </div>
             <div class="max-h-44 overflow-auto p-2">
-              <label
+              <div
                 v-for="(item, index) in report[section.key] || []"
                 :key="index"
-                class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[0.7rem] hover:bg-bg-hover"
+                class="flex items-center gap-2 rounded px-2 py-1.5 text-[0.7rem] hover:bg-bg-hover"
               >
-                <input v-model="checked" type="checkbox" :value="item.path" />
-                <span class="truncate font-mono text-text-dim">{{ item.path }}</span>
-                <span class="ml-auto shrink-0 text-text-subtle">{{ item.package_id || item.detail }}</span>
-              </label>
+                <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                  <input v-model="checked" type="checkbox" :value="item.path" />
+                  <span class="truncate font-mono text-text-dim">{{ item.path }}</span>
+                  <span class="ml-auto shrink-0 text-text-subtle">{{ item.package_id || item.detail }}</span>
+                </label>
+                <button
+                  v-if="section.key !== 'orphans' && item.package_id && !ignoredIds.includes(item.package_id)"
+                  type="button"
+                  class="shrink-0 rounded px-1 text-[0.6rem] text-text-subtle underline hover:text-text-main"
+                  title="忽略此包：重复/共存不再提示（RimSort ignore list 语义）"
+                  @click="ignorePackage(item.package_id)"
+                >忽略</button>
+              </div>
               <div v-if="!(report[section.key] || []).length" class="py-3 text-center text-[0.65rem] text-text-subtle">未发现</div>
             </div>
+          </div>
+
+          <div v-if="ignoredIds.length" class="mt-1 flex flex-wrap items-center gap-1 rounded-md border border-border-base bg-bg-surface px-3 py-2">
+            <span class="text-[0.65rem] font-bold text-text-subtle">已忽略 {{ ignoredIds.length }} 个包（点击恢复）</span>
+            <button
+              v-for="pid in ignoredIds"
+              :key="pid"
+              type="button"
+              class="rounded bg-bg-muted px-1.5 py-0.5 font-mono text-[0.6rem] text-text-dim hover:text-accent-danger"
+              :title="`恢复提示 ${pid}`"
+              @click="unignorePackage(pid)"
+            >{{ pid }} ×</button>
           </div>
 
           <div class="sticky bottom-0 mt-1 flex items-center gap-2 rounded-md border border-border-base bg-bg-surface px-3 py-2">
@@ -101,6 +122,7 @@ const modStore = useModStore()
 const confirm = useConfirmStore()
 const tab = ref('residue')
 const report = ref({})
+const ignoredIds = ref([])
 const scanning = ref(false)
 const checked = ref([])
 const settingsInfo = ref(null)
@@ -131,8 +153,26 @@ async function scan() {
   checked.value = []
   const res = await call('scan_residue_now')
   scanning.value = false
-  if (res?.ok) report.value = res
-  else if (res?.error) toast.error(res.error.message)
+  if (res?.ok) {
+    report.value = res
+    ignoredIds.value = res.ignored_ids || []
+  } else if (res?.error) toast.error(res.error.message)
+}
+
+async function ignorePackage(packageId) {
+  const res = await call('residue_ignore', packageId)
+  if (res?.ok) {
+    toast.info(`已忽略 ${packageId}，重复/共存不再提示`)
+    await scan()
+  } else if (res?.error) toast.error(res.error.message)
+}
+
+async function unignorePackage(packageId) {
+  const res = await call('residue_unignore', packageId)
+  if (res?.ok) {
+    toast.info(`已恢复提示 ${packageId}`)
+    await scan()
+  } else if (res?.error) toast.error(res.error.message)
 }
 
 async function confirmDelete() {
