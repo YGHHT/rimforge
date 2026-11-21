@@ -353,7 +353,7 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
 | `tools/registry.py` + 服务层 | write scope 仅 HTTP 通道授出;stdio 只授 read(同进程约束,§7.4);错误码增 `PLAN_NOT_FOUND` |
 | 诊断页引导修复(J 批) | bridge `create_fix_plan(actions, source="ui")`:v1 仅 missing_dependency(已装未启用)→ **传递依赖闭包 enable_mod**;**复用 plan 创建管线**与两段式 confirm_plan(不写第二套);`plan.kind="fix"`,不进排序页横幅(就地内联确认卡);应用成功后自动重跑诊断 |
 | `core/models.py` + `core/sorter.py` | tier 清单(`constants.py` 移植 RimSort 语义,硬编码+设置覆盖);破环输出环边描述;策略选项 classic/edge-enhanced;校验 TOP/BOTTOM 安置语义(R10) |
-| `core/plan.py` + `services/snapshots` | Plan 生命周期字段(status/source/note/reasons/base_fingerprint/unknown_from_input/applied_*);应用历史;快照环形保留 20 份+30 天(§7.1) |
+| `core/plan.py` + `services/snapshots` | Plan 生命周期字段(status/source/note/reasons/base_fingerprint/unknown_from_input/applied_*);应用历史;快照环形保留 20 份+14 天(§7.1) |
 | `services/rules_db.py` + `services/external_dbs.py` | 来源四模式(none/github/URL/本地文件);规则页用户规则编辑与社区条目覆盖;来源优先级设置(R13) |
 | `api/bridge.py` | `list_plans` / `confirm_plan`(应用前重算 diff,手动改动→stale 二次确认)/ `reject_plan`(与 MCP 共享同一进程内 `PlanStore`);`confirm_plan` 走快照+落盘路径;承接 apply_fix/rollback 的 UI 动作 |
 | 排序页 | ①「AI 排序待确认」**横幅**(有草稿才出现:查看/应用/忽略;查看开浮层见明细)——不常驻,首屏不变;行内 badge;策略下拉扩展;破环解释走 toast/问题条目。②「导入清单」浮层(十格式全认,只进不出,见 pages-spec §11);rentry 日志上传留诊断页 |
@@ -385,7 +385,7 @@ rimworld_versions 四库。与 RimSort 源码(`databases_tab_controller.py`、
   `applied_at`。
 - PlanStore 增**应用历史**:consume 不再等于删除,applied/rolled_back 的计划留在内存
   历史,供工作台计数、审计串链、应用成功 toast 的撤销按钮。
-- 快照保留双闸:环形 **20 份** + **30 天**,先到先淘汰(`snapshots.rotate` 增加 count
+- 快照保留双闸:环形 **20 份** + **14 天**,先到先淘汰(`snapshots.rotate` 增加 count
   参数,设置→高级可改)。确认落盘前自动快照保持不变。
 - 草稿**永不进排序主布局**:待确认只出横幅(查看开明细浮层),主列表行内 badge 标
   「AI 建议动过」,拖拽热区不受任何影响。几百条模组 → 排序列表虚拟滚动,拖拽流畅度

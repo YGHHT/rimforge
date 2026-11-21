@@ -42,7 +42,7 @@ from ..core.plan import ChangePlan, PlanStatus, PlanStore, diff_orders
 from ..core.platform import CREATE_NO_WINDOW
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
-from ..core.sorter import KNOWN_TIER_ZERO_MODS, build_issues_payload, sort_mods
+from ..core.sorter import CANON_TIER_ZERO_ORDER, KNOWN_TIER_ZERO_MODS, build_issues_payload, sort_mods
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
 from ..mcp.events import McpEventLog
 from ..mcp.stdio_status import read_clients as read_stdio_clients
@@ -267,9 +267,13 @@ class Bridge:
             self.mode = "real"
             self.mods_config = self.paths.config_path
             if not self.mods_config.exists():
-                # 游戏已安装但从未启动：在标准位置初始化配置，游戏首次启动直接读取
+                # 游戏已安装但从未启动：在标准位置初始化配置，默认带上官方本体/DLC
+                # （tier zero 规范序 ∩ Data 目录实际存在的），游戏首次启动直接读取
                 self.mods_config.parent.mkdir(parents=True, exist_ok=True)
-                write_mods_config(self.mods_config, [], version="")
+                quick, _broken = scan_mods(self.paths.game_dir / "Data", None, None)
+                write_mods_config(
+                    self.mods_config, [pid for pid in CANON_TIER_ZERO_ORDER if pid in quick]
+                )
             self.snapshots = SnapshotService(self.root / "data" / "backups")
             self.order_store = LoadOrderStore(self.mods_config)
             self.mods: dict[str, dict[str, Any]] = {}
@@ -419,6 +423,7 @@ class Bridge:
         "multiplayer_compat_enabled",
         "locale",
         "launch_args",
+        "close_to_tray",
         "mcp_http_autostart",
     )
 
@@ -1989,6 +1994,17 @@ class Bridge:
 
     # ---- instances (环境) ----
 
+    def _default_active_ids(self) -> list[str]:
+        """新环境默认启用清单：tier zero 规范序（Prepatcher/Harmony/官方本体/DLC）∩ 已安装。
+
+        扫描还没就绪时兜底直扫游戏 Data 目录——官方 About.xml 只有几份，开销可忽略，
+        保证「游戏装了但后台扫描没跑完」时新建环境也带 Core+DLC。
+        """
+        known = self.mods
+        if "ludeon.rimworld" not in known and self.paths is not None and self.paths.game_dir:
+            known, _broken = scan_mods(self.paths.game_dir / "Data", None, None)
+        return [pid for pid in CANON_TIER_ZERO_ORDER if pid in known]
+
     def list_instances(self) -> dict[str, Any]:
         return {
             "items": [instance.to_public() for instance in self.instances.list()],
@@ -1998,16 +2014,13 @@ class Bridge:
     def create_instance(self, name: str, config_path: str) -> dict[str, Any]:
         clean_path = config_path.strip()
         if not clean_path:
-            # 未填写路径：在 RimForge 数据目录生成一份独立的空配置（便携语义）
+            # 未填写路径：在 RimForge 数据目录生成一份独立的配置（便携语义），
+            # 默认启用 tier zero 规范序里实际已安装的（Prepatcher/Harmony/官方本体/DLC）
             slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name.strip())[:40] or "env"
             default_path = self.root / "data" / "profiles" / slug / "ModsConfig.xml"
             if not default_path.exists():
                 default_path.parent.mkdir(parents=True, exist_ok=True)
-                default_path.write_text(
-                    '<?xml version="1.0" encoding="utf-8"?>' + "\n"
-                    "<ModsConfigData><version>1.6</version><activeMods></activeMods></ModsConfigData>",
-                    encoding="utf-8",
-                )
+                write_mods_config(default_path, self._default_active_ids())
             clean_path = str(default_path)
         try:
             instance = self.instances.add(name, clean_path)
@@ -2025,15 +2038,11 @@ class Bridge:
         if instance is None:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": "环境不存在"}}
         config = Path(instance.config_path)
-        # 调试环境的 xml 在安装目录 data/ 下，始终确保存在
+        # 调试环境的 xml 在安装目录 data/ 下，始终确保存在；新建文件同样带官方默认启用
         if not config.exists():
             try:
                 config.parent.mkdir(parents=True, exist_ok=True)
-                config.write_text(
-                    '<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData><version>1.6</version>'
-                    "<activeMods></activeMods></ModsConfigData>",
-                    encoding="utf-8",
-                )
+                write_mods_config(config, self._default_active_ids())
             except OSError:
                 return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"ModsConfig.xml 不存在: {instance.config_path}"}}
         self.mods_config = config

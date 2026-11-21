@@ -107,7 +107,7 @@ UI 定稿后再做）。条目出处与验收见 `mcp-sort-transfer.md` §3/§5/
 
 | 批次 | 内容 | 覆盖 |
 | --- | --- | --- |
-| **H 计划基础设施**（地基） | PlanStore 生命周期改造（proposed→reviewed→applied→rolled_back + 应用历史）；`submit_load_order` 唯一 MCP 写工具（产草稿不落盘）；**MCP 白名单收紧**（sort_load_order 去 apply 直写；preview/apply/rollback/add_user_rules 移出 MCP 面，移交 bridge）；排序页 AI 横幅 + 明细浮层 + 行内 badge；快照环形保留（20 份+30 天）；审计 source 规则与 plan_id 串链；错误码（PLAN_NOT_FOUND 等）；应用前重算 diff 防覆盖手动改动 | R1–R9 |
+| **H 计划基础设施**（地基） | PlanStore 生命周期改造（proposed→reviewed→applied→rolled_back + 应用历史）；`submit_load_order` 唯一 MCP 写工具（产草稿不落盘）；**MCP 白名单收紧**（sort_load_order 去 apply 直写；preview/apply/rollback/add_user_rules 移出 MCP 面，移交 bridge）；排序页 AI 横幅 + 明细浮层 + 行内 badge；快照环形保留（20 份+14 天）；审计 source 规则与 plan_id 串链；错误码（PLAN_NOT_FOUND 等）；应用前重算 diff 防覆盖手动改动 | R1–R9 |
 | **I 排序语义** | tier 清单（硬编码+设置覆盖）；破环解释输出；classic/edge-enhanced 策略；TOP/BOTTOM 安置语义校验 | R10 |
 | **J 规则库** | 四来源模式（none/github/URL/本地文件；**社区规则库同样四模式**）；`external_dbs.py` 加 `configure_source(name, mode, config)` 与 `apply_source(name)`（**应用≠更新，两个独立动作**；none=库视为不存在、本地数据保留）；规则编辑器一期（行内可编辑/可删/comment；二期批量另列）；来源优先级可调（规则页链上直调）+ **SOURCE_STRENGTH 重排**（builtin0/workshop1/dynamic2/native3/community4/user5，修验收 #9）；草稿软约束「采纳为规则」（含 reason + origin 标记）；**更新页数据库 tab 配置按钮同步移除改跳转补全页** | R11–R13 |
 | **K 引导与迁移** | TourOverlay 教程库（firststeps 含步骤 0「你从哪来」迁移识别）；引导页对照卡 + 「这是什么」说明模式；工作台 AI 卡 | R14–R15 |

@@ -46,6 +46,18 @@
             />
             {{ t('settings.general.autoScan') }}
           </label>
+          <label
+            class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim"
+            title="点 ✕ 不退出:窗口藏进托盘角,MCP 服务继续常驻;托盘右键可显示窗口或真正退出"
+          >
+            <input
+              type="checkbox"
+              class="accent-accent-primary"
+              :checked="!!modStore.settings?.close_to_tray"
+              @change="modStore.saveSetting('close_to_tray', $event.target.checked)"
+            />
+            关闭窗口时最小化到托盘
+          </label>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <div class="flex items-center gap-2">
               <input

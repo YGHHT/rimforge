@@ -11,6 +11,7 @@ dependencies = [
     "pillow>=13.0.0",
     "pydantic>=2.10",
     "pyinstaller>=6.22.3",
+    "pystray>=0.19.5",
     "typer>=0.27.3",
     "zstandard>=0.23",
 ]

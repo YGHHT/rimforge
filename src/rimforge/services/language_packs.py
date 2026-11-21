@@ -480,6 +480,10 @@ class LanguagePackService:
             path = str(mod.get("path") or "")
             if not path:
                 continue
+            if is_hard_noise(pid):
+                # 官方本体/DLC 与 Harmony/HugsLib 自带 Languages 目录但绝不是翻译包
+                # (Waylith 等分支的官方包没有 DLL,单靠内容规则会把 Core 识别成 English 包)
+                continue
             languages = inspect_language_pack_dir(Path(path))
             if languages is not None:
                 detected.append((str(pid), languages))

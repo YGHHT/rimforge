@@ -96,7 +96,7 @@ class SnapshotService:
             snapshots = self._load_meta()
             snapshots.append(snapshot)
             self._save_meta(snapshots)
-        # 环形保留:30 天 + 最多 20 份,先到先淘汰最旧(docs/mcp-sort-transfer.md §7.1)
+        # 环形保留:14 天 + 最多 20 份,先到先淘汰最旧(docs/mcp-sort-transfer.md §7.1)
         self.rotate()
         return snapshot
 
@@ -133,7 +133,7 @@ class SnapshotService:
             return _pseudo_config_from_latest(latest)
         raise RimForgeError(ErrorCode.NOT_FOUND, "no latest snapshot to compare against")
 
-    def rotate(self, keep_days: int = 30, keep_count: int | None = 20) -> int:
+    def rotate(self, keep_days: int = 14, keep_count: int | None = 20) -> int:
         """环形保留(docs/mcp-sort-transfer.md §7.1):超期淘汰 + 超量淘汰最旧。
 
         双闸:超过 ``keep_days`` 天的必删;给了 ``keep_count`` 时,只保留最新

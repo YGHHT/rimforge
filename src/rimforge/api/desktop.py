@@ -12,6 +12,7 @@ from typing import Any
 
 from ..core.errors import ErrorCode, RimForgeError
 from .bridge import Bridge
+from .tray import TrayController
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +78,13 @@ def run_desktop(debug: bool = False) -> int:
     )
 
     shutdown_started = threading.Event()
+    tray = TrayController(window, bridge)
 
     def _stop_background() -> None:
         if shutdown_started.is_set():
             return
         shutdown_started.set()
+        tray.stop()
         with suppress(Exception):
             bridge.shutdown()
 
@@ -94,7 +97,13 @@ def run_desktop(debug: bool = False) -> int:
         # touch possible console pipes here, either can block the exit.
         os._exit(0)
 
-    def _on_closing() -> None:
+    def _on_closing() -> bool | None:
+        # 「关闭到托盘」开着且不是托盘「退出」发起的关闭:隐藏窗口并取消关闭,
+        # 进程与 MCP 服务常驻;托盘菜单「显示主窗口」恢复。
+        if not tray.exiting and tray.hide_on_close:
+            logger.info("desktop window close intercepted; hiding to tray")
+            tray.minimize_to_tray()
+            return False  # pywebview: closing 事件返回 False 取消关闭
         # Fires before pywebview disposes WebView2. Its teardown waits up to
         # 3 s for the browser process; if that or .NET cleanup ever hangs,
         # this daemon watchdog guarantees the process still goes away.
@@ -102,6 +111,7 @@ def run_desktop(debug: bool = False) -> int:
         timer = threading.Timer(5.0, _force_exit, kwargs={"watchdog": True})
         timer.daemon = True
         timer.start()
+        return None
 
     def _on_closed() -> None:
         _stop_background()
@@ -115,6 +125,8 @@ def run_desktop(debug: bool = False) -> int:
     if window is not None:
         window.events.closing += _on_closing
         window.events.closed += _on_closed
+
+    tray.start()
 
     def _notify_ready() -> None:
         import time

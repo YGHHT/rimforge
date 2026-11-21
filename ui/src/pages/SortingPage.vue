@@ -1533,6 +1533,31 @@ function enableSelected() {
   clearSelection()
 }
 
+// 回车切换前记录光标索引:取选中批次的列表首位(单选即焦点行;范围选择取起点,
+// 移走整段后正好是「下一项」顶上来的位置)。
+function cursorIndexBeforeToggle(scope) {
+  const ids = visibleIds(scope)
+  const candidates = scope === 'active' ? selectedActiveIds.value : selectedInactiveIds.value
+  const index = candidates.length ? ids.indexOf(candidates[0]) : -1
+  return Math.max(index, 0)
+}
+
+// 键盘回车切换后的选中接力:光标留在原列表的原索引位置,
+// 继续回车切换下一个、或上下键移动,都从原地开始,不被拖到对面列表末尾。
+function resumeSelectionAtCursor(scope, cursorIndex) {
+  const ids = visibleIds(scope)
+  if (!ids.length) {
+    clearSelection()
+    return
+  }
+  const nextId = ids[Math.min(cursorIndex, ids.length - 1)]
+  selectedIds.value = [nextId]
+  selectionAnchor.value = nextId
+  selectionScope.value = scope
+  select(nextId)
+  void nextTick(() => scrollToRow(nextId))
+}
+
 async function copySelectedIds() {
   const text = selectedIds.value.join('\n')
   try {
@@ -1554,15 +1579,21 @@ function onWindowKeydown(event) {
   }
   if (isTypingTarget(event.target)) return
   // 回车:把选中模组在启用/停用之间切换(与横幅「停用/启用所选」同语义;无选中不拦截,聚焦按钮的默认回车不受影响)
+  // 切换后光标原地不动(原索引,下一个模组顶上来),模组本身落到对面列表末尾:
+  // 按住回车逐个切换时,视线和位置都不跳。
   if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     if (selectionScope.value === 'active' && selectedActiveIds.value.length) {
       event.preventDefault()
+      const cursor = cursorIndexBeforeToggle('active')
       disableSelected()
+      resumeSelectionAtCursor('active', cursor)
       return
     }
     if (selectionScope.value === 'inactive' && selectedInactiveIds.value.length) {
       event.preventDefault()
+      const cursor = cursorIndexBeforeToggle('inactive')
       enableSelected()
+      resumeSelectionAtCursor('inactive', cursor)
       return
     }
     if (event.target === document.body) {
