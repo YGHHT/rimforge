@@ -66,7 +66,12 @@ def _hash_key(plaintext: str, salt: bytes) -> str:
 
 @dataclass(slots=True)
 class ClientKey:
-    """A stored client key. The plaintext key is never persisted."""
+    """A stored client key.
+
+    plaintext 随记录落盘(本机数据目录,与 settings/ModsConfig 同一信任域):
+    UI 列表随时可复制重发,互通不再断在「原文丢失只能吊销重建」。verify() 仍走
+    scrypt 哈希比对,并在成功验证时给旧格式(无明文)密钥自愈回填。
+    """
 
     id: str
     name: str
@@ -74,6 +79,7 @@ class ClientKey:
     key_hash: str
     scopes: list[str]
     created_at: str
+    plaintext: str = ""
     last_used_at: str | None = None
     revoked_at: str | None = None
 
@@ -85,7 +91,7 @@ class ClientKey:
         return self.active and scope in self.scopes
 
     def to_public(self) -> dict[str, Any]:
-        """Return a redacted view for the UI."""
+        """Return the UI view, including the persisted plaintext for re-copy."""
         return {
             "id": self.id,
             "name": self.name,
@@ -94,6 +100,7 @@ class ClientKey:
             "last_used_at": self.last_used_at,
             "revoked_at": self.revoked_at,
             "active": self.active,
+            "plaintext": self.plaintext,
         }
 
 
@@ -131,7 +138,7 @@ class KeyStore:
         *,
         store: bool = True,
     ) -> tuple[ClientKey, str]:
-        """Create a key and return (record, plaintext). Plaintext is shown once."""
+        """Create a key and return (record, plaintext). Plaintext persists for re-copy."""
         clean_name = name.strip()
         if not clean_name:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "client name is required")
@@ -144,6 +151,7 @@ class KeyStore:
             key_hash=_hash_key(plaintext, salt),
             scopes=sorted(scopes),
             created_at=_utc_now(),
+            plaintext=plaintext,
         )
         if store:
             keys = self._purged()
@@ -152,7 +160,7 @@ class KeyStore:
         return key, plaintext
 
     def verify(self, plaintext: str) -> ClientKey | None:
-        """Return the matching active key, or None."""
+        """Return the matching active key, or None; backfills legacy plaintext on match."""
         if not plaintext:
             return None
         for key in self._purged():
@@ -161,6 +169,8 @@ class KeyStore:
             candidate = _hash_key(plaintext, bytes.fromhex(key.salt))
             if hmac.compare_digest(candidate, key.key_hash):
                 key.last_used_at = _utc_now()
+                if key.plaintext != plaintext:
+                    key.plaintext = plaintext
                 keys = [key if item.id == key.id else item for item in self._purged()]
                 self._save(keys)
                 return key

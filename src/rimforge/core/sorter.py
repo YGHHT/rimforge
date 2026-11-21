@@ -38,6 +38,22 @@ KNOWN_TIER_ZERO_MODS = frozenset(
     }
 )
 
+# Tier zero 内部规范序:池内通常零约束且权重全等,不加锚时 Kahn 弹出序退化为 set
+# 迭代序——每进程随机(PYTHONHASHSEED),PyInstaller 构建则钉成一次任意抽签,
+# Core 会落到 DLC 之后。负值锚定 prepatcher → harmony → core → DLC 按发行序;
+# 边约束在 Kahn 中优先于锚,仅作无约束时的平局裁决。
+CANON_TIER_ZERO_ORDER: tuple[str, ...] = (
+    "o21s.prepatcher",
+    "brrainz.harmony",
+    "ludeon.rimworld",
+    "ludeon.rimworld.royalty",
+    "ludeon.rimworld.ideology",
+    "ludeon.rimworld.biotech",
+    "ludeon.rimworld.anomaly",
+    "ludeon.rimworld.odyssey",
+)
+_CANON_TIER_ZERO_BASE = -10_000
+
 
 @dataclass(slots=True)
 class SortWarning:
@@ -313,6 +329,9 @@ def sort_mods(
         else DEFAULT_BASE_WEIGHT
         for package_id in mods
     }
+    for index, package_id in enumerate(CANON_TIER_ZERO_ORDER):
+        if package_id in tier_zero:
+            base_rank[package_id] = _CANON_TIER_ZERO_BASE + index
     middle = remaining - tier_zero
     top_zero = _weighted_kahn(tier_zero, edges, base_rank) if tier_zero else []
     middle_sorted = _weighted_kahn(middle, edges, base_rank)

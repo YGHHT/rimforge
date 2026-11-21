@@ -48,6 +48,8 @@ def run_desktop(debug: bool = False) -> int:
     from ..core.log_setup import setup_logging
 
     setup_logging(bridge.root / "data", debug=debug)
+    # MCP HTTP 常驻开关(SJMCL 语义):开了就随应用自动拉起;失败只记录不打断启动
+    bridge.mcp_autostart_service()
     # WebView2 会因注册表缺失 .js/.css 的 MIME 类型（按 text/plain 返回）拒绝执行脚本；
     # file:// 入口路径含中文/空格/#/% 时解析也不稳定，统一用 as_uri() 规范编码。
     import mimetypes

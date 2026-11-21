@@ -78,6 +78,7 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "min_dimension": 128,
     "max_source_dimension": 2048,
     "encode_batch_timeout_seconds": 600,
+    "dry_run": False,  # 试运行(RimSort todds_dry_run 语义):只扫描报告,不写任何文件
 }
 
 _TODDS_PROGRESS = re.compile(r"Progress:\s*(\d+)\s*/\s*(\d+)", re.IGNORECASE)
@@ -99,6 +100,7 @@ def sanitize_options(raw: dict[str, Any] | None) -> dict[str, Any]:
     try:
         merged["generate_mipmaps"] = bool(merged.get("generate_mipmaps"))
         merged["skip_small_textures"] = bool(merged.get("skip_small_textures"))
+        merged["dry_run"] = bool(merged.get("dry_run"))
         merged["max_size"] = max(0, int(merged.get("max_size") or 0))
         merged["min_dimension"] = max(0, int(merged.get("min_dimension") or 0))
         merged["max_source_dimension"] = max(0, int(merged.get("max_source_dimension") or 0))
@@ -716,6 +718,14 @@ class TexturePipeline:
             task.message = f"扫描完成:{package_id}({len(sources)} 张,待处理 {len(pending)})"
         if not batches:
             task.message = "全部输出已是最新,无需生成"
+            task.status = "done"
+            task.progress = 100
+            return
+        if bool(options.get("dry_run")):
+            # RimSort todds_dry_run 语义:扫描阶段已算出待处理清单,到此为止,不碰 todds
+            pending_total = sum(int(item.get("pending") or 0) for item in task.per_mod)
+            task.message = f"试运行:待生成 {pending_total} 张输出,未写入任何文件"
+            task.log(task.message)
             task.status = "done"
             task.progress = 100
             return

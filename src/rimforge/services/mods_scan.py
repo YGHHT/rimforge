@@ -38,6 +38,30 @@ def _referenced(root: ET.Element, tag: str) -> list[str]:
     return values
 
 
+def _normalize_url(url: str) -> str:
+    """Convert steam://url/CommunityFilePage/<id> to an openable https link."""
+    match = re.match(r"^steam://url/CommunityFilePage/(\d+)", url, re.IGNORECASE)
+    if match:
+        return f"https://steamcommunity.com/sharedfiles/filedetails/?id={match.group(1)}"
+    return url
+
+
+def _dependency_details(root: ET.Element) -> dict[str, dict[str, str]]:
+    """Display name / workshop URL declared for each dependency, keyed by lowercase id."""
+    details: dict[str, dict[str, str]] = {}
+    for item in root.findall("./modDependencies/li"):
+        package_id = (item.findtext("packageId") or "").strip().lower()
+        if not package_id:
+            continue
+        name = _WS.sub(" ", (item.findtext("displayName") or "").strip())
+        url = _WS.sub(
+            " ",
+            (item.findtext("steamWorkshopUrl") or item.findtext("downloadUrl") or "").strip(),
+        )
+        details[package_id] = {"name": name, "url": _normalize_url(url)}
+    return details
+
+
 def parse_about(about_path: Path, source: str) -> dict[str, object] | None:
     """Parse one About.xml into a mod dict, or None when unusable."""
     try:
@@ -57,6 +81,7 @@ def parse_about(about_path: Path, source: str) -> dict[str, object] | None:
         "description": _text(root, "description"),
         "source": source,
         "dependencies": _referenced(root, "modDependencies"),
+        "dependency_details": _dependency_details(root),
         "load_after": _referenced(root, "loadAfter"),
         "load_before": _referenced(root, "loadBefore"),
         "incompatible_with": _referenced(root, "incompatibleWith"),

@@ -161,6 +161,7 @@ def build_http_app(
     keystore: Any = None,
     audit_hook: Any = None,
     required_key: str | None = None,
+    event_hook: Any = None,
 ) -> Any:
     """Streamable HTTP transport on ``/mcp``, bound to 127.0.0.1 by the caller.
 
@@ -170,6 +171,8 @@ def build_http_app(
     key on every request instead. Without either, ``granted_scopes`` applies
     to every request (read-only when omitted). Runs stateless with plain JSON
     responses so per-request scope context propagates reliably.
+    ``event_hook(level, message)`` receives connection-layer events (401
+    rejections) for the GUI's event ring buffer.
     """
     server = build_server(registry, None if keystore is not None else granted_scopes, audit_hook)
     inner = server.streamable_http_app(json_response=True, stateless_http=True, host="127.0.0.1")
@@ -205,8 +208,13 @@ def build_http_app(
 
     async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") == "http" and str(scope.get("path", "")).startswith("/mcp"):
-            resolved, key_name = _resolve_scopes(_bearer(scope))
+            token = _bearer(scope)
+            resolved, key_name = _resolve_scopes(token)
             if resolved is None:
+                if event_hook is not None:
+                    with suppress(Exception):  # event logging must never break the call path
+                        reason = "未携带密钥" if not token else "密钥无效或已吊销"
+                        event_hook("warn", f"HTTP 客户端被拒绝:{reason}")
                 body = b'{"error":{"code":"UNAUTHORIZED","message":"missing or invalid MCP key"}}'
                 await send(
                     {
@@ -235,13 +243,14 @@ def make_http_server(
     keystore: Any = None,
     audit_hook: Any = None,
     required_key: str | None = None,
+    event_hook: Any = None,
 ) -> tuple[Any, Any]:
     """Build an (uvicorn server, thread) pair for GUI-managed serving."""
     import threading
 
     import uvicorn
 
-    app = build_http_app(registry, granted_scopes, keystore, audit_hook, required_key)
+    app = build_http_app(registry, granted_scopes, keystore, audit_hook, required_key, event_hook)
     config = uvicorn.Config(app, host=host, port=port, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="rimforge-mcp-http", daemon=True)
@@ -256,9 +265,10 @@ def run_http(
     keystore: Any = None,
     audit_hook: Any = None,
     required_key: str | None = None,
+    event_hook: Any = None,
 ) -> None:
     """Serve MCP over Streamable HTTP; blocks until interrupted."""
     import uvicorn
 
-    app = build_http_app(registry, granted_scopes, keystore, audit_hook, required_key)
+    app = build_http_app(registry, granted_scopes, keystore, audit_hook, required_key, event_hook)
     uvicorn.run(app, host=host, port=port, log_level="warning")

@@ -79,6 +79,10 @@
           <input v-model="autoBeforeLaunch" type="checkbox" @change="saveAutoBeforeLaunch" />
           启动游戏前自动补齐
         </label>
+        <label class="flex items-center gap-1.5" title="RimSort todds_dry_run 语义:只扫描并报告待生成数量,不写任何文件">
+          <input v-model="options.dry_run" type="checkbox" @change="saveOptions" />
+          试运行(不写文件)
+        </label>
         <span class="text-[0.6rem] text-text-subtle">遮罩贴图(*_m.png)恒定原尺寸生成,不参与缩放。</span>
       </div>
     </div>
@@ -190,9 +194,9 @@
         <button
           class="flex items-center justify-center gap-1 rounded bg-bg-active px-3 py-1.5 text-[0.7rem] font-bold hover:opacity-80 disabled:opacity-40"
           :disabled="!checked.length || task.running || !toddsState.installed"
-          :title="toddsState.installed ? '按当前选项生成所选模组的贴图输出' : '先下载 todds 工具'"
+          :title="toddsState.installed ? (options.dry_run ? '只扫描待生成数量,不写任何文件' : '按当前选项生成所选模组的贴图输出') : '先下载 todds 工具'"
           @click="startGenerate"
-        ><AppIcon name="play" :size="12" />{{ task.running ? '处理中…' : `生成选中（${checked.length}）` }}</button>
+        ><AppIcon name="play" :size="12" />{{ task.running ? '处理中…' : `${options.dry_run ? '试运行' : '生成'}选中（${checked.length}）` }}</button>
         <button
           v-if="task.running"
           type="button"
@@ -289,6 +293,7 @@ const options = reactive({
   max_size: 128,
   process_mode: 'scaled_only_overwrite',
   skip_small_textures: true,
+  dry_run: false,
 })
 
 // select 用字符串值,写回 options 时转数字

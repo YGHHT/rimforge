@@ -55,8 +55,12 @@ export const useModStore = defineStore('mods', {
   getters: {
     modNameMap: (state) => {
       const map = {}
-      for (const mod of state.activeMods) map[mod.packageId] = mod.name
-      for (const mod of state.inactiveMods) map[mod.packageId] = mod.name
+      // 诊断问题里的模组 id 统一是小写,这里同时挂小写别名,避免名称查不到退回裸 id。
+      for (const mod of [...state.activeMods, ...state.inactiveMods]) {
+        if (!mod?.packageId) continue
+        map[mod.packageId] = mod.name
+        map[mod.packageId.toLowerCase()] = mod.name
+      }
       return map
     },
     isLive: (state) => state.meta?.mode === 'real',
@@ -206,6 +210,8 @@ export const useModStore = defineStore('mods', {
       const res = await call('apply_paths', overrides)
       if (res?.ok) {
         toast.success('路径已保存并生效')
+        // 后端校验通过但有隐患(如缺 RimWorld 可执行文件)时附带 warnings
+        if (res.warnings?.length) toast.warning(res.warnings.join(' '))
         await this.loadWorkspace()
         await this.loadIssues()
         await this.loadSnapshots()

@@ -9,6 +9,12 @@
       >
         {{ tab.label }}
       </TabButton>
+      <button
+        type="button"
+        class="ml-auto flex shrink-0 items-center gap-1 self-center rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+        title="把偏好类设置恢复为默认;游戏路径与环境保留"
+        @click="resetSettings"
+      ><AppIcon name="undo" :size="12" />恢复默认</button>
     </div>
     <div class="flex-1 overflow-y-auto p-4">
       <div class="mx-auto w-full max-w-2xl">
@@ -160,12 +166,37 @@
             </div>
             <div v-for="field in pathFields" :key="field.key" class="mb-2">
               <p class="mb-0.5 text-[0.6rem] text-text-subtle">{{ field.label }}</p>
-              <input
-                v-model="pathForm[field.key]"
-                type="text"
-                :placeholder="field.placeholder"
-                class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
-              />
+              <div class="flex items-center gap-1">
+                <input
+                  v-model="pathForm[field.key]"
+                  type="text"
+                  :placeholder="field.placeholder"
+                  class="min-w-0 flex-1 rounded-md border bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none"
+                  :class="fieldError === field.key ? 'border-accent-danger' : 'border-border-base focus:border-accent-primary/60'"
+                  @input="fieldError = ''"
+                  @change="field.key === 'game_dir' && deriveFromGameDir()"
+                />
+                <button
+                  type="button"
+                  class="flex shrink-0 items-center gap-1 rounded-md bg-bg-inset px-2 py-1.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                  :title="field.key === 'config_path' ? '浏览选择 ModsConfig.xml' : '浏览选择目录'"
+                  @click="browsePath(field)"
+                ><AppIcon name="folder" :size="12" />浏览</button>
+                <button
+                  type="button"
+                  class="flex shrink-0 items-center rounded-md bg-bg-inset px-1.5 py-1.5 text-text-dim hover:bg-bg-hover hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40"
+                  title="在资源管理器中打开"
+                  :disabled="!pathForm[field.key]"
+                  @click="openPath(field)"
+                ><AppIcon name="folder-open" :size="12" /></button>
+                <button
+                  type="button"
+                  class="flex shrink-0 items-center rounded-md bg-bg-inset px-1.5 py-1.5 text-text-dim hover:bg-bg-hover hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40"
+                  title="清空(留空 = 使用默认)"
+                  :disabled="!pathForm[field.key]"
+                  @click="pathForm[field.key] = ''; fieldError = ''; field.key === 'game_dir' && deriveFromGameDir()"
+                ><AppIcon name="x" :size="12" /></button>
+              </div>
             </div>
             <p v-if="pathsInfo.game_exe" class="mb-2 break-all font-mono text-[0.6rem] text-text-subtle">启动器：{{ pathsInfo.game_exe }}</p>
             <div class="flex items-center gap-1.5">
@@ -181,7 +212,21 @@
               ><AppIcon name="refresh" :size="12" />恢复自动检测</button>
             </div>
             <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">
-              只填「游戏目录」即可：Mods / 工坊目录会自动推导；未填 ModsConfig.xml 时默认使用安装目录下 <span class="font-mono">data/ModsConfig.xml</span>。
+              只填「游戏目录」即可：Mods / 工坊目录会自动推导（填完游戏目录即时回填，留空的字段才填）；未填 ModsConfig.xml 时默认使用安装目录下 <span class="font-mono">data/ModsConfig.xml</span>。保存时校验：目录不存在会被拒绝；缺 RimWorld 可执行文件仍可保存（仅配置接入），但启动会走 Steam 协议回落。
+            </p>
+          </div>
+
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">启动参数（可选，RimSort run_args 语义）</p>
+            <input
+              v-model="launchArgs"
+              type="text"
+              placeholder="如 -logfile player.log -popupwindow"
+              class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 font-mono text-[0.65rem] text-text-main outline-none focus:border-accent-primary/60"
+              @change="modStore.saveSetting('launch_args', launchArgs.trim())"
+            />
+            <p class="mt-1 text-[0.6rem] leading-4 text-text-subtle">
+              传给 RimWorld 可执行文件的附加参数：空格分隔多个，含空格的路径用引号包裹（如 <span class="font-mono">-logfile "C:\my log.txt"</span>）。留空直接启动；直启不可用回落 Steam 协议时不带参数。
             </p>
           </div>
         </div>
@@ -287,6 +332,7 @@
 import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useModStore } from '../stores/mods'
+import { useConfirmStore } from '../stores/confirm'
 import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
@@ -303,6 +349,7 @@ function applyPendingParams() {
 
 const ui = useUiStore()
 const modStore = useModStore()
+const confirm = useConfirmStore()
 const t = inject('t', (k) => k)
 
 function onLocaleChange(event) {
@@ -319,6 +366,7 @@ onMounted(() => {
   modStore.loadSettings().then(() => {
     strategy.value = modStore.settings?.sort_strategy || 'weighted-topological'
     tierExtra.value = modStore.settings?.tier_zero_extra || ''
+    launchArgs.value = modStore.settings?.launch_args || ''
   })
   refreshPaths()
   void loadMultiplayerStatus()
@@ -327,9 +375,12 @@ onMounted(() => {
 
 const strategy = ref('weighted-topological')
 const tierExtra = ref('')
+const launchArgs = ref('')
 
 const pathForm = reactive({ config_path: '', game_dir: '', mods_dir: '', workshop_dir: '' })
 const pathsInfo = computed(() => modStore.meta?.paths || {})
+// 校验失败的字段(apply_paths 返回 error.field),对应输入框标红
+const fieldError = ref('')
 
 const pathFields = [
   { key: 'game_dir', label: '游戏目录（必填即可接入）', placeholder: '如 E:\\SteamLibrary\\steamapps\\common\\RimWorld' },
@@ -348,18 +399,74 @@ async function refreshPaths() {
 }
 
 async function savePaths() {
-  await modStore.applyPaths({
+  const res = await modStore.applyPaths({
     config_path: pathForm.config_path,
     game_dir: pathForm.game_dir,
     mods_dir: pathForm.mods_dir,
     workshop_dir: pathForm.workshop_dir,
   })
+  if (!res?.ok && res?.error?.field) fieldError.value = res.error.field
   await refreshPaths()
 }
 
 async function autoDetect() {
+  fieldError.value = ''
   await modStore.applyPaths({})
   await refreshPaths()
+}
+
+// 浏览按钮:config_path 选文件(XML),其余选目录;桌面模式调原生对话框,CLI 下提示不可用
+async function browsePath(field) {
+  const res = field.key === 'config_path'
+    ? await call('pick_file', ['XML 配置 (*.xml)'])
+    : await call('pick_folder')
+  if (res?.ok && res.path) {
+    pathForm[field.key] = res.path
+    fieldError.value = ''
+    if (field.key === 'game_dir') await deriveFromGameDir()
+  } else if (res?.error) {
+    toast.error(res.error.message)
+  }
+}
+
+async function openPath(field) {
+  const res = await call('open_path', pathForm[field.key])
+  if (!res?.ok && res?.error) toast.error(res.error.message)
+}
+
+// 填完游戏目录即时推导(RimSort 语义):只回填留空的字段,不覆盖用户已填内容
+async function deriveFromGameDir() {
+  const res = await call('derive_paths', { ...pathForm })
+  if (!res?.ok) return
+  const derived = res.paths || {}
+  if (!pathForm.mods_dir && derived.mods_dir) pathForm.mods_dir = derived.mods_dir
+  if (!pathForm.config_path && derived.config) pathForm.config_path = derived.config
+}
+
+// 恢复默认(RimSort Reset to Defaults 语义):偏好键回默认;路径/环境保留
+async function resetSettings() {
+  const ok = await confirm.ask({
+    title: '恢复默认设置',
+    message: '以下偏好将重置为默认:\n排序策略 / Tier zero 清单 / 调试模式 / 贴图选项与试运行 / 启动前自动补齐 / 启动参数 / 联机兼容检测 / 语言包贴边 / 界面外观与语言。\n游戏路径与环境不受影响。',
+    confirmLabel: '恢复默认',
+    danger: true,
+  })
+  if (!ok) return
+  const res = await call('reset_settings')
+  if (!res?.ok) {
+    toast.error('恢复默认失败')
+    return
+  }
+  modStore.settings = res.settings
+  // 前端外观持久化在 localStorage,一并回默认
+  ui.setTheme('dark')
+  ui.setFontPx(18)
+  ui.setDensity('standard')
+  ui.setLocale('zh')
+  strategy.value = 'weighted-topological'
+  tierExtra.value = ''
+  launchArgs.value = ''
+  toast.success('已恢复默认设置')
 }
 
 const tabs = computed(() => [

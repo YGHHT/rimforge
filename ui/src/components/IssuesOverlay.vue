@@ -74,12 +74,14 @@ function close() {
 }
 
 function locate(packageId) {
-  if (!modStore.activeIds.includes(packageId)) {
-    toast.warning(`${packageId} 不在当前启用列表中`)
+  const key = String(packageId).toLowerCase()
+  const activeId = modStore.activeIds.find((id) => String(id).toLowerCase() === key)
+  if (!activeId) {
+    toast.warning(`${modStore.modNameMap[packageId] || packageId} 不在当前启用列表中`)
     return
   }
   close()
-  ui.locateMod(packageId)
+  ui.locateMod(activeId)
 }
 
 async function autoSort() {

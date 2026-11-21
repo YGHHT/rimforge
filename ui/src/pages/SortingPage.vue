@@ -173,8 +173,21 @@
             <section v-if="selectedIssues.length" class="mt-2">
               <p class="mb-1 text-[0.6rem] font-bold text-text-subtle">问题（{{ selectedIssues.length }}）</p>
               <div v-for="issue in selectedIssues.slice(0, 3)" :key="issue.id" class="mb-1 rounded border border-border-base bg-bg-muted p-1.5 text-[0.6rem] leading-4">
-                <span class="mr-1 rounded px-1 text-[0.55rem]" :class="issue.severity === 'error' ? 'bg-accent-danger/15 text-accent-danger' : 'bg-accent-warn/15 text-accent-warn'">{{ issue.severity }}</span>
+                <span class="mr-1 rounded px-1 text-[0.55rem]" :class="issue.severity === 'error' ? 'bg-accent-danger/15 text-accent-danger' : 'bg-accent-warn/15 text-accent-warn'">{{ severityLabel(issue.severity) }}</span>
                 {{ issue.message }}
+                <p v-if="issue.suggested_actions?.length" class="mt-0.5 text-text-subtle">建议：{{ issue.suggested_actions.join('；') }}</p>
+                <div v-if="issue.type === 'missing_dependency'" class="mt-1 flex flex-wrap gap-1">
+                  <button
+                    v-for="dep in missingDepLinks(issue)"
+                    :key="dep.id"
+                    type="button"
+                    class="rounded bg-bg-active px-1.5 py-0.5 text-[0.55rem]"
+                    :class="dep.url ? 'text-accent-cool hover:underline' : 'text-text-subtle'"
+                    :disabled="!dep.url"
+                    :title="dep.id"
+                    @click="openDep(dep.url)"
+                  >{{ dep.url ? '去工坊：' : '' }}{{ dep.name }}</button>
+                </div>
               </div>
             </section>
 
@@ -1709,7 +1722,10 @@ const selectedCategory = computed(() =>
 const selectedIssues = computed(() => {
   const pid = selectedMod.value?.packageId
   if (!pid) return []
-  return modStore.issues.filter((issue) => (issue.mods || []).includes(pid))
+  const key = pid.toLowerCase()
+  return modStore.issues.filter((issue) =>
+    (issue.mods || []).some((id) => String(id).toLowerCase() === key)
+  )
 })
 const selectedDependencies = computed(() => selectedMod.value?.dependencies || [])
 const dependencyPreview = computed(() =>
@@ -1723,9 +1739,30 @@ const loadAfterPreview = computed(() => (selectedMod.value?.loadAfter || []).sli
 const loadBeforePreview = computed(() => (selectedMod.value?.loadBefore || []).slice(0, 6))
 const incompatiblePreview = computed(() => (selectedMod.value?.incompatibleWith || []).slice(0, 6))
 
+function missingDepLinks(issue) {
+  const details = selectedMod.value?.dependencyDetails || {}
+  const host = String(selectedMod.value?.packageId || '').toLowerCase()
+  return (issue.mods || [])
+    .filter((id) => String(id).toLowerCase() !== host)
+    .map((id) => {
+      const key = String(id).toLowerCase()
+      const info = details[key] || {}
+      return { id: key, name: info.name || modStore.modNameMap[key] || key, url: info.url || '' }
+    })
+}
+
+function openDep(url) {
+  if (url) void modStore.openExternal(url)
+}
+
+function severityLabel(severity) {
+  return { error: '错误', warning: '警告', info: '提示' }[severity] || severity
+}
+
 function depStatus(packageId) {
-  if (modStore.activeIds.includes(packageId)) return 'active'
-  if (modStore.inactiveMods.some((mod) => mod.packageId === packageId)) return 'inactive'
+  const key = String(packageId).toLowerCase()
+  if (modStore.activeIds.some((id) => String(id).toLowerCase() === key)) return 'active'
+  if (modStore.inactiveMods.some((mod) => String(mod.packageId).toLowerCase() === key)) return 'inactive'
   return 'missing'
 }
 
@@ -1734,14 +1771,16 @@ function dependencyLabel(packageId) {
 }
 
 function selectDependency(packageId) {
-  const known = modStore.activeIds.includes(packageId)
-    || modStore.inactiveMods.some((mod) => mod.packageId === packageId)
-  if (!known) {
+  const key = String(packageId).toLowerCase()
+  const activeId = modStore.activeIds.find((id) => String(id).toLowerCase() === key)
+  const inactive = modStore.inactiveMods.find((mod) => String(mod.packageId).toLowerCase() === key)
+  if (!activeId && !inactive) {
     toast.info(`依赖 ${packageId} 未安装`)
     return
   }
-  select(packageId)
-  scrollToRow(packageId)
+  const targetId = activeId || inactive.packageId
+  select(targetId)
+  scrollToRow(targetId)
 }
 
 function formatSize(bytes) {

@@ -31,6 +31,8 @@ class Mod(BaseModel):
     path: Path | None = None
     preview_path: str = ""
     dependencies: list[str] = Field(default_factory=list)
+    # 依赖的展示信息(声明里的 displayName / 工坊地址),用于把诊断消息写成人话。
+    dependency_details: dict[str, dict[str, str]] = Field(default_factory=dict)
     load_after: list[str] = Field(default_factory=list)
     load_before: list[str] = Field(default_factory=list)
     incompatible_with: list[str] = Field(default_factory=list)

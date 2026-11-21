@@ -254,10 +254,17 @@ def detect(overrides: dict[str, str] | None = None) -> GamePaths | None:
             return None
         config_path = _default_config_path()
 
+    # 日志目录兼容:官方构建 Player.log 直接在用户目录下,Waylith 等分支写到
+    # Logs/ 子目录——根目录没有日志而 Logs/ 有时降级用子目录。
+    user_dir = config_path.parent.parent
+    log_dir = user_dir
+    if not (user_dir / "Player.log").exists() and (user_dir / "Logs" / "Player.log").exists():
+        log_dir = user_dir / "Logs"
+
     return GamePaths(
         config_path=config_path,
         config_dir=config_path.parent,
-        log_dir=config_path.parent.parent,
+        log_dir=log_dir,
         game_dir=game_dir,
         mods_dir=mods_dir,
         workshop_dir=workshop_dir,

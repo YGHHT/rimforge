@@ -27,11 +27,30 @@ def _issue(
     )
 
 
+def _label(mods: dict[str, Mod], package_id: str) -> str:
+    """Human label for a package id: display name when known, id otherwise."""
+    mod = mods.get(package_id.lower())
+    if mod is not None and mod.name:
+        return mod.name
+    return package_id
+
+
+def _dependency_label(mod: Mod, package_id: str, mods: dict[str, Mod]) -> str:
+    """Prefer the name the dependent mod declared, then the scanned mod name."""
+    declared = (mod.dependency_details or {}).get(package_id.lower(), {})
+    declared_name = declared.get("name", "").strip()
+    if declared_name:
+        return declared_name
+    return _label(mods, package_id)
+
+
 def check_rule_violations(
     ordered_ids: list[str],
     rules: dict[str, EffectiveRules],
+    mods: dict[str, Mod] | None = None,
 ) -> list[Issue]:
     """Report ordering rules violated by the current order."""
+    labels = mods or {}
     positions = {package_id: index for index, package_id in enumerate(ordered_ids)}
     issues: list[Issue] = []
     for package_id, effective in rules.items():
@@ -50,8 +69,9 @@ def check_rule_violations(
                         IssueSeverity.WARNING,
                         "load_after_violated",
                         [package_id, target],
-                        f"{package_id} should load after {target}",
+                        f"「{_label(labels, package_id)}」应排在「{_label(labels, target)}」之后",
                         f"positions {own} vs {other}",
+                        suggested_actions=["使用自动排序，或把该模组拖到目标模组下方"],
                     )
                 )
             elif rule.rule_type in (RuleType.LOAD_BEFORE, RuleType.FORCE_BEFORE) and own >= other:
@@ -61,8 +81,9 @@ def check_rule_violations(
                         IssueSeverity.WARNING,
                         "load_before_violated",
                         [package_id, target],
-                        f"{package_id} should load before {target}",
+                        f"「{_label(labels, package_id)}」应排在「{_label(labels, target)}」之前",
                         f"positions {own} vs {other}",
+                        suggested_actions=["使用自动排序，或把该模组拖到目标模组上方"],
                     )
                 )
     return issues
@@ -81,14 +102,22 @@ def check_missing_dependencies(
             continue
         missing = [dep.lower() for dep in mod.dependencies if dep.lower() not in active]
         if missing:
+            entries = [(dep, _dependency_label(mod, dep, mods)) for dep in missing]
+            names = [name for _, name in entries]
+            host = mod.name or package_id
+            actions = [
+                f"{'启用' if dep in mods else '安装并启用'}前置模组「{name}」"
+                for dep, name in entries
+            ]
             issues.append(
                 _issue(
                     f"missing-dep:{package_id}",
                     IssueSeverity.ERROR,
                     "missing_dependency",
                     [package_id, *missing],
-                    f"{package_id} is missing dependencies: {', '.join(missing)}",
-                    suggested_actions=[f"启用缺失依赖 {dep}" for dep in missing],
+                    f"「{host}」缺少前置模组：{'、'.join(f'「{name}」' for name in names)}",
+                    "、".join(missing),
+                    suggested_actions=actions,
                 )
             )
     return issues
@@ -97,8 +126,10 @@ def check_missing_dependencies(
 def check_incompatibilities(
     active_ids: list[str],
     rules: dict[str, EffectiveRules],
+    mods: dict[str, Mod] | None = None,
 ) -> list[Issue]:
     """Report mutually incompatible active mods."""
+    labels = mods or {}
     active = {package_id.lower() for package_id in active_ids}
     seen: set[tuple[str, ...]] = set()
     issues: list[Issue] = []
@@ -118,8 +149,8 @@ def check_incompatibilities(
                         IssueSeverity.ERROR,
                         "incompatible",
                         [pair[0], pair[1]],
-                        f"{pair[0]} is incompatible with {pair[1]}",
-                        suggested_actions=[f"停用 {pair[1]} 或寻找兼容补丁"],
+                        f"「{_label(labels, pair[0])}」与「{_label(labels, pair[1])}」声明不兼容",
+                        suggested_actions=[f"停用「{_label(labels, pair[1])}」或寻找兼容补丁"],
                     )
                 )
     return issues
@@ -136,7 +167,7 @@ def check_duplicate_package_ids(mods: dict[str, Mod]) -> list[Issue]:
             IssueSeverity.WARNING,
             "duplicate_package_id",
             [package_id],
-            f"{package_id} exists in multiple locations",
+            f"{_label(mods, package_id)} 存在多个副本",
             ", ".join(paths),
         )
         for package_id, paths in sorted(by_id.items())
@@ -188,7 +219,7 @@ def check_version_support(
                 IssueSeverity.WARNING,
                 "version_unsupported",
                 [package_id],
-                f"{package_id} declares support for {claimed}, which does not include game version {game_version}",
+                f"「{_label(mods, package_id)}」声明的支持版本为 {claimed}，不包含当前游戏版本 {game_version}",
                 suggested_actions=["检查该模组是否有适配新版本的更新", "确认游戏版本与模组声明版本是否匹配"],
             )
         )
@@ -204,9 +235,9 @@ def diagnose_load_order(
 ) -> list[Issue]:
     """Run every diagnostic and merge results, deduplicated and sorted."""
     issues: list[Issue] = []
-    issues.extend(check_rule_violations(ordered_ids, rules))
+    issues.extend(check_rule_violations(ordered_ids, rules, mods))
     issues.extend(check_missing_dependencies(ordered_ids, mods))
-    issues.extend(check_incompatibilities(ordered_ids, rules))
+    issues.extend(check_incompatibilities(ordered_ids, rules, mods))
     issues.extend(check_duplicate_package_ids(mods))
     issues.extend(check_version_support(ordered_ids, mods, game_version, version_ignore_ids))
     unique: dict[str, Issue] = {issue.id: issue for issue in issues}

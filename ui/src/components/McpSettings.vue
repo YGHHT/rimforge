@@ -29,6 +29,16 @@
           {{ running ? `运行中 · http://127.0.0.1:${port}/mcp` : 'HTTP 未启动' }}
         </span>
       </div>
+      <div class="mt-2 flex flex-wrap items-center gap-3">
+        <CommonSwitch
+          v-model="autostart"
+          mini
+          label="随应用常驻：启动 RimForge 时自动开启 HTTP 服务"
+          title="开启后每次启动自动拉起 HTTP 服务，无需手动点击；端口被占用时这里会提示"
+          @update:model-value="saveAutostart"
+        />
+        <span v-if="mcpError" class="text-[0.65rem] font-bold text-accent-danger">{{ mcpError }}</span>
+      </div>
       <p class="mt-2 text-[0.65rem] text-text-subtle">仅绑定 127.0.0.1；未创建任何密钥时允许匿名只读，创建密钥后必须携带密钥访问。stdio 客户端由 Claude Desktop 等直接拉起，不受这个 HTTP 开关影响。</p>
       <div class="mt-2 flex flex-wrap items-center gap-2 rounded bg-bg-inset px-2 py-1 text-[0.65rem]">
         <span class="font-bold text-text-subtle">stdio</span>
@@ -49,6 +59,26 @@
           @update:model-value="saveStopStdio"
         />
       </div>
+    </section>
+
+    <!-- 连接日志 -->
+    <section class="rounded-md border border-border-base bg-bg-muted p-3">
+      <div class="mb-2 flex items-center gap-2">
+        <h4 class="text-xs font-bold text-text-dim">连接日志（最近 200 条）</h4>
+        <button type="button" class="ml-auto text-[0.65rem] text-text-dim underline hover:text-text-main" @click="loadEvents">刷新</button>
+        <button v-if="mcpEvents.length" type="button" class="text-[0.65rem] text-text-subtle underline hover:text-text-main" @click="clearEvents">清空</button>
+      </div>
+      <p v-if="!mcpEvents.length" class="text-xs text-text-subtle">暂无连接层事件。服务启停、端口占用、客户端被拒（密钥无效）会记录在这里；工具调用的明细在下方审计区。</p>
+      <ul v-else class="max-h-56 space-y-0.5 overflow-y-auto font-mono text-[0.65rem] leading-4">
+        <li v-for="(item, index) in mcpEvents" :key="index" class="flex gap-2">
+          <span class="shrink-0 text-text-subtle">{{ formatTime(item.ts) }}</span>
+          <span
+            class="w-8 shrink-0 font-bold"
+            :class="item.level === 'error' ? 'text-accent-danger' : item.level === 'warn' ? 'text-accent-warn' : 'text-text-dim'"
+          >{{ item.level === 'error' ? '错误' : item.level === 'warn' ? '警告' : '信息' }}</span>
+          <span class="min-w-0 break-all text-text-dim">{{ item.message }}</span>
+        </li>
+      </ul>
     </section>
 
     <!-- 密钥管理 -->
@@ -74,7 +104,7 @@
         </button>
       </div>
       <div v-if="createdKey" class="mb-2 rounded-md border border-accent-warn/40 bg-accent-warn/10 p-2 text-xs">
-        <p class="text-accent-warn">密钥仅显示一次，请立即复制：</p>
+        <p class="text-accent-warn">密钥已保存到本机密钥库，下方列表随时可复制：</p>
         <code class="mt-1 block break-all font-mono text-text-main">{{ createdKey }}</code>
         <div class="mt-1 flex gap-2">
           <button type="button" class="text-[0.65rem] text-accent-cool underline" @click="copyPlaintext">复制密钥</button>
@@ -98,6 +128,7 @@
             <td class="text-text-subtle">{{ formatTime(key.created_at) }}</td>
             <td class="text-text-subtle">{{ key.last_used_at ? formatTime(key.last_used_at) : '从未' }}</td>
             <td class="text-right">
+              <button v-if="key.plaintext" type="button" class="mr-2 text-accent-cool underline" @click="copyKey(key.plaintext)">复制</button>
               <button v-if="key.active" type="button" class="text-accent-danger underline" @click="revoke(key)">吊销</button>
               <span v-else class="text-text-disabled">已吊销{{ revokedRemain(key) > 0 ? ` · ${revokedRemain(key)}s 后移除` : '' }}</span>
             </td>
@@ -150,7 +181,7 @@
         </div>
       </div>
       <p class="mt-2 text-[0.6rem] leading-4 text-text-subtle">
-        HTTP 统一用请求头 <code class="font-mono">Authorization: Bearer rfk_…</code>；密钥丢失只能吊销后重建。
+        HTTP 统一用请求头 <code class="font-mono">Authorization: Bearer rfk_…</code>；密钥明文保存在本机密钥库，列表里随时可复制，丢失不必重建。
         每个客户端改完配置都要重启或重连。
       </p>
     </section>
@@ -206,6 +237,7 @@ const launch = ref({ command: 'RimForge.exe', args: ['serve-mcp'] })
 const newKeyName = ref('')
 const newKeyScope = ref('read')
 const stopStdioOnExit = ref(true)
+const mcpEvents = ref([])
 
 // 吊销倒计时：每秒跳动，归零后刷新列表（后端在这次访问里物理删除过期密钥）
 const nowTick = ref(0)
@@ -222,7 +254,11 @@ onMounted(async () => {
   if (info?.command) launch.value = info
   await modStore.mcpListKeys()
   await modStore.getAudit()
-  statusTimer = setInterval(() => void modStore.mcpRefreshStatus(), 3000)
+  await loadEvents()
+  statusTimer = setInterval(() => {
+    void modStore.mcpRefreshStatus()
+    void loadEvents()
+  }, 3000)
   tickTimer = setInterval(() => {
     nowTick.value = Math.floor(Date.now() / 1000)
     void maybeRefreshExpired()
@@ -256,6 +292,8 @@ async function maybeRefreshExpired() {
 }
 
 const running = computed(() => !!modStore.mcp.running)
+const autostart = computed(() => !!modStore.mcp.autostart)
+const mcpError = computed(() => modStore.mcp.error || '')
 const stdioClients = computed(() => modStore.mcp.stdio_clients || [])
 const keys = computed(() => modStore.mcpKeys)
 
@@ -332,6 +370,24 @@ async function toggleService() {
   else await modStore.mcpStart(port.value)
 }
 
+// 连接层事件(Cherry Studio ServerLogBuffer 语义):服务启停/端口占用/客户端被拒
+async function loadEvents() {
+  const res = await call('mcp_events_list')
+  if (res?.items) mcpEvents.value = res.items
+}
+
+async function clearEvents() {
+  await call('mcp_events_clear')
+  await loadEvents()
+}
+
+// 常驻开关(SJMCL 语义):开启立即启动并把当前端口一并持久化;失败弹错但开关保持(状态区显示原因)
+async function saveAutostart(value) {
+  const res = await call('mcp_set_autostart', !!value, port.value)
+  if (res?.ok === false && res?.error) toast.error(res.error.message || 'HTTP 服务启动失败')
+  await modStore.mcpRefreshStatus()
+}
+
 async function saveStopStdio() {
   await modStore.saveSetting('stop_stdio_on_exit', stopStdioOnExit.value)
 }
@@ -364,6 +420,15 @@ async function revoke(key) {
 async function copyPlaintext() {
   try {
     await navigator.clipboard.writeText(createdKey.value)
+    toast.success('密钥已复制')
+  } catch {
+    toast.error('剪贴板不可用')
+  }
+}
+
+async function copyKey(plaintext) {
+  try {
+    await navigator.clipboard.writeText(plaintext)
     toast.success('密钥已复制')
   } catch {
     toast.error('剪贴板不可用')

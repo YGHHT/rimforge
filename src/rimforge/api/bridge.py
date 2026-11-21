@@ -23,6 +23,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,7 @@ from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
 from ..core.sorter import KNOWN_TIER_ZERO_MODS, build_issues_payload, sort_mods
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
+from ..mcp.events import McpEventLog
 from ..mcp.stdio_status import read_clients as read_stdio_clients
 from ..mcp.stdio_status import stop_clients as stop_stdio_clients
 from ..services import instance_ops
@@ -161,6 +163,55 @@ def _empty_dataset() -> tuple[dict[str, dict[str, Any]], list[str]]:
     return {}, []
 
 
+PATH_OVERRIDE_KEYS = ("config_path", "game_dir", "mods_dir", "workshop_dir")
+GAME_EXE_NAMES = ("RimWorldWin64.exe", "RimWorld.exe", "RimWorldLinux", "RimWorldMac.app")
+
+
+def _clean_overrides(overrides: dict[str, Any] | None) -> dict[str, str]:
+    """Filter path overrides to the four known keys, dropping blank values."""
+    return {
+        key: str(value).strip()
+        for key, value in (overrides or {}).items()
+        if key in PATH_OVERRIDE_KEYS and isinstance(value, str) and str(value).strip()
+    }
+
+
+def _validate_path_overrides(clean: dict[str, str]) -> tuple[str, str] | None:
+    """保存前校验(RimSort Locations 语义):不合法的路径拒绝落盘。
+
+    硬校验只挡「路径不存在」这类手滑(错路径会静默接管环境);game_dir 缺可执行文件
+    是合法形态(仅配置接入:game_dir 只用来找 Mods 目录,启动走 Steam 协议回落),
+    由 apply_paths 以 warnings 提示,不拒绝。
+    """
+    game_dir = clean.get("game_dir")
+    if game_dir and not Path(game_dir).is_dir():
+        return "game_dir", "游戏目录不存在,请检查路径拼写"
+    config_path = clean.get("config_path")
+    if config_path and not Path(config_path).parent.is_dir():
+        return "config_path", "ModsConfig.xml 所在文件夹不存在,请检查路径拼写"
+    for key, label in (("mods_dir", "本地 Mods 目录"), ("workshop_dir", "创意工坊目录")):
+        value = clean.get(key)
+        if value and not Path(value).is_dir():
+            return key, f"{label}不存在,请检查路径拼写"
+    return None
+
+
+def _split_launch_args(raw: str) -> list[str]:
+    """RimSort run_args 语义:空格分隔,引号包裹含空格的参数;Windows 路径反斜杠不转义。"""
+    if not raw.strip():
+        return []
+    try:
+        tokens = shlex.split(raw, posix=False)
+    except ValueError:
+        tokens = raw.split()
+    return [
+        token[1:-1]
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'"
+        else token
+        for token in tokens
+    ]
+
+
 EMPTY_MODS_CONFIG_XML = (
     '<?xml version="1.0" encoding="utf-8"?>\n'
     '<ModsConfigData><version>1.6</version><activeMods></activeMods></ModsConfigData>'
@@ -178,6 +229,7 @@ class Bridge:
         self.game_version = ""
         self.scan_ignore = ScanIgnoreStore(self.root / "data" / "scan_ignore.json")
         self.keystore = KeyStore(self.root / "data" / "mcp_keys.json")
+        self.mcp_events = McpEventLog()
         self.user_rules = UserRulesStore(self.root / "data" / "user_rules.json")
         self.instances = InstanceStore(self.root / "data" / "profiles.json")
         self.groups = GroupStore(self.root / "data" / "groups.json")
@@ -201,6 +253,7 @@ class Bridge:
         self.mcp_server: Any = None
         self.mcp_thread: Any = None
         self.mcp_port = 18971
+        self.mcp_last_error = ""
         self._preview_cache: dict[str, dict[str, Any]] = {}
         self.lock = threading.RLock()
         self.scan_state = "ready"  # pending | scanning | ready
@@ -351,6 +404,40 @@ class Bridge:
             from ..core.log_setup import set_debug
 
             set_debug(bool(payload["debug"]))
+        return {"ok": True, "settings": data}
+
+    # 恢复默认(RimSort Reset to Defaults 语义)只重置偏好键;路径/环境/临时清单保留,
+    # 否则一次误点就要重新接入游戏、重建环境。
+    RESETTABLE_KEYS = (
+        "auto_scan",
+        "sort_strategy",
+        "tier_zero_extra",
+        "language_packs_follow_targets",
+        "debug",
+        "texture_options",
+        "texture_auto_before_launch",
+        "multiplayer_compat_enabled",
+        "locale",
+        "launch_args",
+        "mcp_http_autostart",
+    )
+
+    def reset_settings(self) -> dict[str, Any]:
+        """恢复默认偏好:删除 RESETTABLE_KEYS,结构配置(paths/active_instance/temp_ids)保留。"""
+        was_debug = bool(self.get_setting("debug"))
+        was_autostart = bool(self.get_setting("mcp_http_autostart"))
+        data = self.get_settings()
+        for key in self.RESETTABLE_KEYS:
+            data.pop(key, None)
+        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.settings_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.settings_path)
+        if was_debug:
+            self._detach_debug_logs()
+        if was_autostart:
+            with contextlib.suppress(Exception):
+                self.mcp_stop_service()
         return {"ok": True, "settings": data}
 
     # ---- debug mode（调试模式） ----
@@ -602,13 +689,16 @@ class Bridge:
 
     def apply_paths(self, overrides: dict[str, Any]) -> dict[str, Any]:
         """Persist manual path overrides and switch to them immediately."""
-        clean = {
-            key: str(value).strip()
-            for key, value in (overrides or {}).items()
-            if key in ("config_path", "game_dir", "mods_dir", "workshop_dir")
-            and isinstance(value, str)
-            and str(value).strip()
-        }
+        clean = _clean_overrides(overrides)
+        # 保存前校验:不合法路径拒绝落盘(否则错路径会静默接管环境)
+        invalid = _validate_path_overrides(clean)
+        if invalid is not None:
+            field, message = invalid
+            return {
+                "ok": False,
+                "error": {"code": "VALIDATION", "message": message, "field": field},
+                "paths": self.path_info(),
+            }
         self.save_settings({"paths": clean})
         paths = detect_game_paths(clean or None)
         if paths is None or not paths.usable:
@@ -620,6 +710,13 @@ class Bridge:
                 },
                 "paths": self.path_info(),
             }
+        # 缺可执行文件不拒绝(仅配置接入合法),但提示启动会走 Steam 协议回落
+        warnings: list[str] = []
+        if paths.game_dir is not None and paths.game_exe() is None and "steamapps" not in str(paths.game_dir).lower():
+            warnings.append(
+                "游戏目录里没有找到 RimWorld 可执行文件"
+                f"({' / '.join(GAME_EXE_NAMES)});启动游戏时会走 Steam 协议回落"
+            )
         self.paths = paths
         self.mode = "real"
         self.mods_config = paths.config_path
@@ -644,7 +741,70 @@ class Bridge:
         if self.active_instance_id not in known_ids:
             self.active_instance_id = instance.id
             self.save_settings({"active_instance": instance.id})
-        return {"ok": True, "paths": self.path_info()}
+        return {"ok": True, "paths": self.path_info(), "warnings": warnings}
+
+    def derive_paths(self, overrides: dict[str, Any]) -> dict[str, Any]:
+        """按 overrides 推导完整路径(不落盘不切换),路径页即时联动回填用。"""
+        clean = _clean_overrides(overrides)
+        paths = detect_game_paths(clean or None)
+        if paths is None:
+            return {"ok": False}
+        return {
+            "ok": True,
+            "paths": {
+                "found": paths.config_path.exists(),
+                "config": str(paths.config_path),
+                "game_dir": str(paths.game_dir) if paths.game_dir else "",
+                "mods_dir": str(paths.mods_dir) if paths.mods_dir else "",
+                "workshop_dir": str(paths.workshop_dir) if paths.workshop_dir else "",
+                "game_exe": str(paths.game_exe() or ""),
+            },
+        }
+
+    # ---- native dialogs / explorer ----
+
+    def pick_folder(self) -> dict[str, Any]:
+        """原生「选择目录」对话框(桌面模式;取消时 ok=False 且无 error)。"""
+        return self._webview_dialog("folder")
+
+    def pick_file(self, file_types: list[str] | None = None) -> dict[str, Any]:
+        """原生「选择文件」对话框,file_types 形如 ['XML 配置 (*.xml)']。"""
+        return self._webview_dialog("file", file_types)
+
+    @staticmethod
+    def _webview_dialog(kind: str, file_types: list[str] | None = None) -> dict[str, Any]:
+        try:
+            import webview
+        except ImportError:
+            return {"ok": False, "error": {"code": "NOT_AVAILABLE", "message": "对话框仅在桌面模式下可用"}}
+        window = webview.windows[0] if webview.windows else None
+        if window is None:
+            return {"ok": False, "error": {"code": "NOT_AVAILABLE", "message": "窗口尚未就绪"}}
+        if kind == "folder":
+            result = window.create_file_dialog(webview.FOLDER_DIALOG)
+        else:
+            result = window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False, file_types=tuple(file_types or ())
+            )
+        if not result:
+            return {"ok": False}
+        return {"ok": True, "path": str(result[0])}
+
+    def open_path(self, path: str) -> dict[str, Any]:
+        """在系统资源管理器中打开文件夹/文件(open_debug_folder 的通用版)。"""
+        target = Path(str(path or "")).expanduser()
+        if not target.exists():
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "路径不存在,可能还没生成"}}
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(target))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
+        except OSError as exc:
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
+        return {"ok": True, "path": str(target)}
 
     # ---- scanning / game launch ----
 
@@ -909,8 +1069,10 @@ class Bridge:
                     "error": {"code": "NOT_FOUND", "message": "未找到游戏可执行文件(RimWorldWin64.exe / RimWorld.exe)"},
                 }
         else:
-            subprocess.Popen([str(exe)], cwd=str(self.paths.game_dir))
-            result = {"ok": True, "exe": str(exe)}
+            # RimSort Game Launch 语义:附加启动参数(设置页可配,空格分隔,引号包路径)
+            args = _split_launch_args(str(self.get_setting("launch_args") or ""))
+            subprocess.Popen([str(exe), *args], cwd=str(self.paths.game_dir))
+            result = {"ok": True, "exe": str(exe), "args": args}
         if texture_run is not None:
             result["texture_run"] = {
                 "status": texture_run.get("status"),
@@ -954,6 +1116,7 @@ class Bridge:
             "size": int(meta.get("size") or raw.get("size") or 0),
             "updatedAt": int(meta.get("timeupdated") or raw.get("updated_at") or 0),
             "dependencies": raw.get("dependencies", []),
+            "dependencyDetails": raw.get("dependency_details", {}),
             "loadAfter": raw.get("load_after", []),
             "loadBefore": raw.get("load_before", []),
             "incompatibleWith": raw.get("incompatible_with", []),
@@ -2448,13 +2611,20 @@ class Bridge:
         return {
             "enabled": self.mcp_server is not None,
             "running": running,
+            "autostart": bool(self.get_setting("mcp_http_autostart")),
             "port": self.mcp_port,
             "host": "127.0.0.1",
+            "error": self.mcp_last_error,
             "keys": len([key for key in self.keystore.list() if key.active]),
             "stdio_clients": stdio_clients,
             "stdio_running": bool(stdio_clients),
             "stdio_calls": sum(int(item.get("calls") or 0) for item in stdio_clients),
         }
+
+    def _mcp_event(self, level: str, message: str) -> None:
+        """连接层事件入环形缓冲;日志异常绝不能打断服务路径。"""
+        with contextlib.suppress(Exception):
+            self.mcp_events.append(level, message)
 
     def mcp_start_service(self, port: int = 18971) -> dict[str, Any]:
         from ..mcp.server import make_http_server
@@ -2462,12 +2632,16 @@ class Bridge:
         if self.mcp_server is not None and self.mcp_thread is not None and self.mcp_thread.is_alive():
             return {"ok": True, "port": self.mcp_port, "message": "已在运行"}
         self.mcp_port = int(port)
+        # 端口持久化(SJMCL 语义):客户端配置的 URL 在重启后依然有效
+        self.save_settings({"mcp_http_port": self.mcp_port})
+        self.mcp_last_error = ""
         server, thread = make_http_server(
             self.build_live_registry(),
             host="127.0.0.1",
             port=self.mcp_port,
             keystore=self.keystore,
             audit_hook=self.audit_hook,
+            event_hook=self._mcp_event,
         )
         thread.start()
         self.mcp_server = server
@@ -2479,8 +2653,17 @@ class Bridge:
             if not thread.is_alive():
                 self.mcp_server = None
                 self.mcp_thread = None
-                return {"ok": False, "error": {"code": "IO_ERROR", "message": "MCP 服务线程启动即退出（端口被占用？）"}}
+                self.mcp_last_error = "MCP 服务线程启动即退出（端口被占用？）"
+                self._mcp_event("error", f"HTTP 服务启动失败:{self.mcp_last_error}")
+                return {"ok": False, "error": {"code": "IO_ERROR", "message": self.mcp_last_error}}
             time.sleep(0.05)
+        if not getattr(server, "started", False):
+            self.mcp_server = None
+            self.mcp_thread = None
+            self.mcp_last_error = f"端口 {self.mcp_port} 未能在 3 秒内就绪（可能被占用）"
+            self._mcp_event("error", f"HTTP 服务启动失败:{self.mcp_last_error}")
+            return {"ok": False, "error": {"code": "IO_ERROR", "message": self.mcp_last_error}}
+        self._mcp_event("info", f"HTTP 服务已启动 · http://127.0.0.1:{self.mcp_port}/mcp")
         return {"ok": True, "port": self.mcp_port}
 
     def mcp_stop_service(self) -> dict[str, Any]:
@@ -2489,7 +2672,31 @@ class Bridge:
         self.mcp_server.should_exit = True
         self.mcp_server = None
         self.mcp_thread = None
+        self._mcp_event("info", "HTTP 服务已停止")
         return {"ok": True}
+
+    def mcp_set_autostart(self, enabled: bool, port: int | None = None) -> dict[str, Any]:
+        """SJMCL 语义的常驻开关:开启立即启动服务,关闭立即停止;重启后随应用自动拉起。
+
+        启动失败(如端口被占)不清开关——设置保持,状态里带 error,用户改端口后可再开。
+        """
+        enabled = bool(enabled)
+        self.save_settings({"mcp_http_autostart": enabled})
+        if enabled:
+            result = self.mcp_start_service(int(port or self.get_setting("mcp_http_port") or 18971))
+            status = self.mcp_status()
+            if not result.get("ok"):
+                return {"ok": False, "error": result.get("error"), **status}
+            return {"ok": True, **status}
+        self.mcp_stop_service()
+        return {"ok": True, **self.mcp_status()}
+
+    def mcp_autostart_service(self) -> None:
+        """桌面启动钩子:常驻开关打开时自动拉起 HTTP 服务;失败只记录,不打断应用启动。"""
+        if not bool(self.get_setting("mcp_http_autostart")):
+            return
+        with contextlib.suppress(Exception):
+            self.mcp_start_service(int(self.get_setting("mcp_http_port") or 18971))
 
     def shutdown(self) -> None:
         """Stop background services before the desktop process goes away.
@@ -2512,6 +2719,14 @@ class Bridge:
 
     def mcp_list_keys(self) -> dict[str, Any]:
         return {"items": [key.to_public() for key in self.keystore.list()]}
+
+    def mcp_events_list(self) -> dict[str, Any]:
+        """连接层事件(Cherry Studio 连接日志语义);与工具调用审计互补。"""
+        return {"items": self.mcp_events.list()}
+
+    def mcp_events_clear(self) -> dict[str, Any]:
+        self.mcp_events.clear()
+        return {"ok": True}
 
     def mcp_create_key(self, name: str, scope: str = "read") -> dict[str, Any]:
         scopes = SCOPES_READ_WRITE if scope in ("write", "read_write") else SCOPES_READ
@@ -3111,6 +3326,7 @@ def _to_domain_mod(raw: dict[str, Any]) -> Mod:
         source=source,
         path=Path(raw_path) if raw_path else None,
         dependencies=list(raw.get("dependencies", [])),
+        dependency_details=dict(raw.get("dependency_details") or {}),
         load_after=list(raw.get("load_after", [])),
         load_before=list(raw.get("load_before", [])),
         incompatible_with=list(raw.get("incompatible_with", [])),

@@ -936,8 +936,9 @@ function positionOf(packageId) {
   return modStore.activeIds.indexOf(packageId) + 1
 }
 function depStatus(packageId) {
-  if (modStore.activeIds.includes(packageId)) return ''
-  if (modStore.inactiveMods.some((mod) => mod.packageId === packageId)) return 'inactive'
+  const key = String(packageId).toLowerCase()
+  if (modStore.activeIds.some((id) => String(id).toLowerCase() === key)) return ''
+  if (modStore.inactiveMods.some((mod) => String(mod.packageId).toLowerCase() === key)) return 'inactive'
   return 'missing'
 }
 function workshopUrl(mod) {

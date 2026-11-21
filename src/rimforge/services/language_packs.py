@@ -365,8 +365,9 @@ def tighten_language_packs(
 
     把语言包移到最后一个「可用归属」(high/medium 置信)在当前顺序中的位置
     之后;移动前检查 (insert_pos, 当前位置] 区间内没有模组依赖/前置该语言包,
-    且该语言包自己的 loadBefore 目标都还在新位置之前,否则放弃移动。
-    返回 (新顺序, 移动记录)。
+    且该语言包自己的 loadBefore 与 loadAfter/dependencies 目标不会被挪到
+    违规位置(贴边不得越过包自身声明的前置,如翻译包 loadAfter 原模组),
+    否则放弃移动。返回 (新顺序, 移动记录)。
     """
     order = list(order)
     moved: list[dict[str, Any]] = []
@@ -398,13 +399,17 @@ def tighten_language_packs(
             continue
         mod = mods_index.get(pid) or {}
         load_before = {str(item).strip().lower() for item in (mod.get("load_before") or [])}
+        # 包自身声明的前置(dependencies + loadAfter)必须保持在新位置之前:
+        # 归属判定只看 dependencies/loadAfter 的候选,可能漏掉同声明里的其他目标
+        own_predecessors = {str(item).strip().lower() for item in (mod.get("load_after") or [])}
+        own_predecessors.update(str(item).strip().lower() for item in (mod.get("dependencies") or []))
         blocked = False
         for index in range(insert_pos, current):
             other_pid = order[index]
             other = mods_index.get(other_pid) or {}
             dependents = {str(item).strip().lower() for item in (other.get("dependencies") or [])}
             dependents.update(str(item).strip().lower() for item in (other.get("load_before") or []))
-            if pid in dependents or other_pid in load_before:
+            if pid in dependents or other_pid in load_before or other_pid in own_predecessors:
                 blocked = True
                 break
         if blocked:
