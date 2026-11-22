@@ -31,3 +31,6 @@ coverage/
 
 # PyInstaller 产物(每次打包重新生成)
 RimForge.spec
+
+# 本地一键打包脚本,不入库
+package.ps1
