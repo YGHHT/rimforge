@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import tempfile
+import time
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -87,8 +89,25 @@ def _existing_version(path: Path) -> str:
         return ""
 
 
+def _replace_with_retry(src: Path, dst: Path, attempts: int = 6, delay: float = 0.05) -> None:
+    """os.replace 在 Windows 会被杀软/索引器/游戏进程的短暂句柄挡住(WinError 32/5),
+    指数退避重试;失败到最后一刻原文件都完好(RimSort #2680 同款语义)。"""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay * (attempt + 1))
+
+
 def _atomic_write_xml(path: Path, root: ET.Element) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        mode = None
     handle, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".modsconfig", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -98,7 +117,10 @@ def _atomic_write_xml(path: Path, root: ET.Element) -> None:
             stream.write(ET.tostring(root, encoding="utf-8"))
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        # mkstemp 建的文件是 0600;沿用原文件权限,避免替换后游戏/其他用户读不了
+        if mode is not None:
+            os.chmod(tmp, mode)
+        _replace_with_retry(tmp, path)
     except OSError as exc:
         tmp.unlink(missing_ok=True)
         raise RimForgeError(ErrorCode.IO_ERROR, f"failed to write {path}: {exc}") from exc

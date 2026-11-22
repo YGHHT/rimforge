@@ -2,14 +2,37 @@
 
 from __future__ import annotations
 
+import gzip
+import logging
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import zstandard as zstd
+
+logger = logging.getLogger(__name__)
+
 # The meta block sits at the top of the .rws file; parsing 20 MB of map data
 # just to list saves is wasteful, so the first chunk is enough.
 _META_HEAD_BYTES = 512 * 1024
+
+# 压缩存档魔数:RimKeeper 用 gzip,Save File Compression 用 zstd(RimSort 同款探测)
+_GZIP_MAGIC = b"\x1f\x8b"
+_ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+def _open_maybe_compressed(path: Path) -> Any:
+    """按魔数识别压缩存档,返回可透明读出明文 XML 的二进制流。"""
+    with path.open("rb") as probe:
+        magic = probe.read(4)
+    if magic.startswith(_GZIP_MAGIC):
+        logger.debug("存档为 gzip 压缩(RimKeeper 兼容): %s", path.name)
+        return gzip.open(path, "rb")
+    if magic.startswith(_ZSTD_MAGIC):
+        logger.debug("存档为 zstd 压缩(Save File Compression 兼容): %s", path.name)
+        return zstd.open(path, "rb")
+    return path.open("rb")
 
 
 def _as_list(root: ET.Element, path: str) -> list[str]:
@@ -35,16 +58,22 @@ def _parse_meta_head(text: str) -> ET.Element | None:
 
 
 def read_save_meta(path: Path) -> dict[str, Any]:
-    """Read only the savegame's meta block (fast for large maps)."""
-    with path.open("rb") as handle:
-        raw = handle.read(_META_HEAD_BYTES)
+    """Read only the savegame's meta block (fast for large maps);
+    gzip/zstd 压缩存档(RimKeeper / Save File Compression)透明解压。"""
+    try:
+        with _open_maybe_compressed(path) as handle:
+            raw = handle.read(_META_HEAD_BYTES)
+    except (OSError, zstd.ZstdError):
+        raw = b""
     root = _parse_meta_head(raw.decode("utf-8", errors="replace"))
     if root is None:
         try:
-            root = ET.parse(path).getroot()
-        except (OSError, ET.ParseError):
+            with _open_maybe_compressed(path) as handle:
+                root = ET.parse(handle).getroot()
+        except (OSError, ET.ParseError, zstd.ZstdError):
             root = None
     if root is None:
+        logger.debug("存档 meta 解析失败(可能是损坏或非 RimWorld 存档): %s", path.name)
         return {"mod_ids": [], "mod_names": [], "game_version": ""}
     meta = root.find("meta")
     source = meta if meta is not None else root
