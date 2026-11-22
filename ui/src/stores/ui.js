@@ -86,6 +86,10 @@ export const useUiStore = defineStore('ui', {
     sidebarTab: 'temp',
     settingsTab: 'general',
     selectedModId: null,
+    // 「在列表中定位」请求(IssuesOverlay/DiffOverlay 语义):一次性信号,
+    // 排序页选中并滚动到该行后即清——只设 selectedModId 不够,排序页已挂载时
+    // 无人监听它,点击会无声落空
+    pendingLocate: null,
     fontPx: loadFontPx(),
     locale: loadLocale(),
     theme: loadTheme(),
@@ -93,7 +97,10 @@ export const useUiStore = defineStore('ui', {
     sortCols: loadSortCols(),
     paletteOpen: false,
     diffOpen: false,
+    // DiffOverlay 对比基线:null = 与上次保存;{ kind:'group'|'snapshot', title, ids } = 与分组/快照对比
+    diffBaseline: null,
     issuesOpen: false,
+    // 导入清单浮层(排序页「导入清单」按钮 / rimforge:// import 深链),只进不出
     importOpen: false,
     importPreset: '',
     helpOpen: false,
@@ -222,6 +229,7 @@ export const useUiStore = defineStore('ui', {
     },
     locateMod(packageId) {
       this.selectedModId = packageId
+      this.pendingLocate = packageId
       this.navigate('sorting')
     },
     applyFontPx() {

@@ -52,7 +52,11 @@
       <section v-if="ui.sortCols.details" class="flex min-h-0 w-72 shrink-0 flex-col rounded-md border border-border-base bg-bg-surface">
         <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
           <span class="text-xs font-bold text-text-dim">模组详情</span>
-          <span v-if="selectedMod" class="ml-auto rounded bg-bg-muted px-1.5 py-0.5 text-[0.55rem] text-text-subtle">{{ selectedMod.source }}</span>
+          <span
+            v-if="selectedMod"
+            class="ml-auto rounded bg-bg-muted px-1.5 py-0.5 text-[0.55rem] text-text-subtle"
+            :title="sourceMeta(selectedMod).label"
+          >{{ sourceLabelOf(selectedMod) }}</span>
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto p-2 text-xs text-text-dim">
           <p
@@ -173,7 +177,7 @@
             <section v-if="selectedIssues.length" class="mt-2">
               <p class="mb-1 text-[0.6rem] font-bold text-text-subtle">问题（{{ selectedIssues.length }}）</p>
               <div v-for="issue in selectedIssues.slice(0, 3)" :key="issue.id" class="mb-1 rounded border border-border-base bg-bg-muted p-1.5 text-[0.6rem] leading-4">
-                <span class="mr-1 rounded px-1 text-[0.55rem]" :class="issue.severity === 'error' ? 'bg-accent-danger/15 text-accent-danger' : 'bg-accent-warn/15 text-accent-warn'">{{ severityLabel(issue.severity) }}</span>
+                <span class="mr-1 rounded px-1 text-[0.55rem]" :class="issue.soft && issue.severity === 'warning' ? 'bg-accent-warn/10 text-accent-warn/70' : issue.severity === 'error' ? 'bg-accent-danger/15 text-accent-danger' : 'bg-accent-warn/15 text-accent-warn'">{{ severityLabel(issue) }}</span>
                 {{ issue.message }}
                 <p v-if="issue.suggested_actions?.length" class="mt-0.5 text-text-subtle">建议：{{ issue.suggested_actions.join('；') }}</p>
                 <div v-if="issue.type === 'missing_dependency'" class="mt-1 flex flex-wrap gap-1">
@@ -356,12 +360,6 @@
               class="shrink-0 rounded bg-accent-primary/20 px-1 text-[0.6rem] font-bold text-accent-primary"
               title="AI 草稿建议改动此行(拖拽不受影响)"
             >AI</span>
-            <button
-              type="button"
-              class="flex items-center gap-0.5 rounded px-1 text-[0.6rem] font-bold text-accent-success hover:bg-accent-success/10"
-              title="重新启用（追加到列表末尾）"
-              @click.stop="modStore.enableMod(mod.packageId)"
-            ><AppIcon name="plus" :size="10" />启用</button>
               </div>
             </template>
           </VirtualDragList>
@@ -647,6 +645,12 @@
                 ><AppIcon name="check" :size="10" />应用</button>
                 <button
                   type="button"
+                  class="flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.6rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                  title="对比当前排序与该分组：新启用 / 停用 / 顺序变化"
+                  @click="compareWith({ kind: 'group', title: group.name, ids: group.ids })"
+                ><AppIcon name="columns" :size="10" />对比</button>
+                <button
+                  type="button"
                   class="flex items-center rounded px-1.5 py-0.5 text-text-subtle hover:bg-bg-hover hover:text-accent-danger"
                   title="删除分组"
                   @click="modStore.deleteGroup(group.id)"
@@ -763,6 +767,12 @@
                 <p class="min-w-0 flex-1 truncate text-[0.6rem]">{{ formatTime(snapshot.created_at) }} · {{ snapshot.reason }}</p>
                 <button
                   type="button"
+                  class="flex shrink-0 items-center gap-1 rounded px-1 text-[0.6rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                  title="对比当前排序与该快照：新启用 / 停用 / 顺序变化"
+                  @click="compareWith({ kind: 'snapshot', title: `快照 ${formatTime(snapshot.created_at)}`, ids: snapshot.active_ids })"
+                ><AppIcon name="columns" :size="10" />对比</button>
+                <button
+                  type="button"
                   class="flex shrink-0 items-center gap-1 rounded px-1 text-[0.6rem] font-bold text-accent-cool hover:bg-bg-hover"
                   title="恢复该快照（恢复前会先备份当前状态）"
                   @click="confirmRestoreSnapshot(snapshot.snapshot_id)"
@@ -804,8 +814,10 @@
             ><AppIcon name="undo" :size="12" />重置</button>
             <button
               type="button"
-              class="flex items-center justify-center gap-1 rounded-md bg-accent-success px-2 py-1.5 text-xs font-bold text-on-accent-success hover:bg-accent-success/90"
-              :class="modStore.isDirty ? 'pulse-unsaved' : ''"
+              class="flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold"
+              :class="modStore.isDirty
+                ? 'pulse-unsaved bg-accent-warn text-on-accent-warn hover:bg-accent-warn/90'
+                : 'bg-accent-success text-on-accent-success hover:bg-accent-success/90'"
               :title="modStore.isDirty ? '有未保存的更改（Ctrl+S 保存）' : '保存启用列表到 ModsConfig'"
               @click="onSave"
             ><AppIcon name="save" :size="12" />{{ modStore.isDirty ? '保存 *' : '保存' }}</button>
@@ -815,7 +827,7 @@
             <button
               type="button"
               class="flex items-center justify-center gap-1 rounded-md bg-bg-inset px-2 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
-              title="导入其他软件的排序清单（十格式自动识别,只进不出）"
+              title="导入其他软件的排序清单并与当前排序比差异(十格式自动识别,只进不出)"
               @click="ui.importOpen = true"
             ><AppIcon name="download" :size="11" />导入清单</button>
             <button
@@ -831,7 +843,7 @@
               type="button"
               class="flex shrink-0 items-center gap-1 rounded px-1 text-[0.6rem] text-accent-cool underline"
               title="查看与上次保存的差异（Ctrl+D）"
-              @click="ui.diffOpen = true"
+              @click="ui.diffBaseline = null; ui.diffOpen = true"
             ><AppIcon name="eye" :size="10" />查看改动</button>
           </div>
         </div>
@@ -862,8 +874,13 @@
       @close="previewZoomOpen = false"
     />
 
-    <!-- 导入清单浮层(只进不出) -->
-    <ImportOrderOverlay v-if="ui.importOpen" :preset="ui.importPreset" @close="ui.importOpen = false" />
+    <DependencyCheckDialog
+      :open="depCheckOpen"
+      :report="depReport"
+      @update:open="depCheckOpen = $event"
+      @apply="onDepApply"
+      @skip="onDepSkip"
+    />
   </div>
 </template>
 
@@ -879,6 +896,7 @@ import { toast } from '../lib/toast'
 import TabButton from '../components/TabButton.vue'
 import PlanBanner from '../components/PlanBanner.vue'
 import AliasDraftBanner from '../components/AliasDraftBanner.vue'
+import DependencyCheckDialog from '../components/DependencyCheckDialog.vue'
 import AppIcon from '../components/AppIcon.vue'
 import RsIcon from '../components/RsIcon.vue'
 import VirtualDragList from '../components/VirtualDragList.vue'
@@ -903,7 +921,6 @@ async function onCopyOrder() {
 
 const EXTERNAL_LABELS = {
   mods_config: 'ModsConfig.xml',
-  saves: '存档目录',
   mods: '本地模组目录',
   workshop: '工坊目录',
 }
@@ -971,12 +988,15 @@ function sourceMeta(mod) {
   return SOURCE_ICONS[mod.source] || { icon: 'local', label: mod.source || '模组' }
 }
 
-function sourceIconOf(mod) {
-  return sourceMeta(mod).icon
-}
+// 来源短标签:详情头徽标 + 行来源图标 tooltip 同口径,workshop/core/local → 中文
+const SOURCE_BADGE_LABELS = { workshop: '工坊', core: '本体/DLC', local: '本地' }
 
 function sourceLabelOf(mod) {
-  return sourceMeta(mod).label
+  return SOURCE_BADGE_LABELS[mod.source] || mod.source || '模组'
+}
+
+function sourceIconOf(mod) {
+  return sourceMeta(mod).icon
 }
 
 // ---- 多人联机兼容徽标(设置开关 + Multiplayer 已装时才有数据) ----
@@ -1216,7 +1236,7 @@ onMounted(() => {
   const pendingParams = ui.takePendingParams()
   if (pendingParams?.sidebarTab) ui.sidebarTab = pendingParams.sidebarTab
   void loadLanguagePacks()
-  if (ui.selectedModId) {
+  if (ui.selectedModId && selectedId.value !== ui.selectedModId) {
     selectedId.value = ui.selectedModId
     void loadPreview(ui.selectedModId)
   }
@@ -1224,6 +1244,8 @@ onMounted(() => {
   window.addEventListener('blur', closeCtx)
   window.addEventListener('keydown', onWindowKeydown)
   window.addEventListener('resize', clampListSplit)
+  // 差异浮层(分组/快照对比)点行 → 选中该模组并滚动到它,左侧详情同步显示
+  window.addEventListener('rimforge-inspect-mod', onInspectMod)
   // 字体/面板显隐会改变 rem 宽度：用 ResizeObserver 在布局稳定后重新夹取比例，
   // 否则 150% 缩放 + 18px 字号会把启用列表顶出可视区。
   void nextTick(() => {
@@ -1240,6 +1262,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', closeCtx)
   window.removeEventListener('keydown', onWindowKeydown)
   window.removeEventListener('resize', clampListSplit)
+  window.removeEventListener('rimforge-inspect-mod', onInspectMod)
   if (splitObserver) {
     splitObserver.disconnect()
     splitObserver = null
@@ -1401,6 +1424,20 @@ async function saveGroup() {
   if (res?.ok) groupName.value = ''
 }
 
+// 分组/快照页签的「对比」:把已存清单作为 DiffOverlay 基线打开,纯预览不动当前排序
+function compareWith(baseline) {
+  ui.diffBaseline = baseline
+  ui.diffOpen = true
+}
+
+// 差异面板点行 → 左侧详情联动:选中 + 滚动到该行
+function onInspectMod(event) {
+  const pid = event.detail
+  if (!pid) return
+  select(pid)
+  void nextTick(() => scrollToRow(pid))
+}
+
 const issuesByMod = computed(() => {
   const map = {}
   for (const issue of modStore.issues) {
@@ -1494,6 +1531,14 @@ function clearSelection() {
   selectionScope.value = null
 }
 
+// 落盘/恢复快照后清空选择横幅:批量动作已经完成,「停用/启用所选」不再挂着
+// 旧批次。保存按钮、Ctrl+S、命令面板都走 applySort → lastLoadedIds 必被替换;
+// 保存失败时不替换引用,选择保留。
+watch(
+  () => modStore.lastLoadedIds,
+  () => clearSelection(),
+)
+
 function currentListForKeys() {
   if (selectionScope.value) return selectionScope.value
   if (selectedId.value) {
@@ -1511,6 +1556,34 @@ function isTypingTarget(target) {
 function scrollToRow(packageId) {
   document.querySelector(`[data-pid="${CSS.escape(packageId)}"]`)?.scrollIntoView({ block: 'nearest' })
 }
+
+// 「在列表中定位」(报错面板/依赖跳转的 ui.locateMod):三路接应——
+// 1) 同页(排序页已挂载):pendingLocate 变化 → 选中 + 滚动。只设 selectedModId
+//    没人监听,排序页不重挂载时点击会无声落空
+// 2) 跨页且列表已就绪:immediate 在挂载当拍消费,nextTick 后行已在 DOM
+// 3) 跨页但数据未就绪:activeIds 换新数组(工作区载入)后再滚一次兜底
+watch(
+  () => ui.pendingLocate,
+  async (pid) => {
+    if (!pid) return
+    ui.pendingLocate = null // 一次性消费,防陈旧定位在后续刷新时乱滚
+    if (selectedId.value !== pid) select(pid)
+    await nextTick()
+    scrollToRow(pid)
+  },
+  { immediate: true },
+)
+watch(
+  () => modStore.activeIds,
+  async (ids) => {
+    const pid = ui.pendingLocate
+    if (!pid || !ids.length) return
+    ui.pendingLocate = null
+    if (selectedId.value !== pid) select(pid)
+    await nextTick()
+    scrollToRow(pid)
+  },
+)
 
 function disableSelected() {
   const ids = selectedActiveIds.value
@@ -1600,7 +1673,9 @@ function onWindowKeydown(event) {
       toast.info('先点击选中模组，再按回车切换启用/停用')
     }
   }
-  const withMod = event.ctrlKey || event.metaKey
+  // Ctrl+Shift+I / Ctrl+Shift+A 这类组合留给人家的习惯(浏览器 DevTools 等),
+  // 不触发反选/全选:Shift 不在判定内
+  const withMod = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey
   const list = currentListForKeys()
   const ids = visibleIds(list)
   if (!ids.length) return
@@ -1786,8 +1861,10 @@ function openDep(url) {
   if (url) void modStore.openExternal(url)
 }
 
-function severityLabel(severity) {
-  return { error: '错误', warning: '警告', info: '提示' }[severity] || severity
+function severityLabel(issue) {
+  // 软警告(Issue.soft):Waylith 1.7 兼容 1.6 模组,低强度展示
+  if (issue.soft && issue.severity === 'warning') return '软警告'
+  return { error: '错误', warning: '警告', info: '提示' }[issue.severity] || issue.severity
 }
 
 function depStatus(packageId) {
@@ -1915,6 +1992,18 @@ function beforeIdFor(list, targetPid, where) {
   return index < ids.length ? ids[index] : null
 }
 
+// 跨区拖放完成后,被移动的行从选中集合剔除:切换已经完成,不再让横幅挂着
+// 「停用/启用所选」的旧批次一路存活到保存之后。拖非选中行时不影响其他选中项。
+function dropDeselect(pids) {
+  const moved = new Set(pids)
+  if (!selectedIds.value.some((id) => moved.has(id))) return
+  selectedIds.value = selectedIds.value.filter((id) => !moved.has(id))
+  if (selectionAnchor.value && moved.has(selectionAnchor.value)) {
+    selectionAnchor.value = selectedIds.value[0] || null
+  }
+  if (!selectedIds.value.length) selectionScope.value = null
+}
+
 function applyDrop(list, targetPid, where) {
   const pid = dragPid.value
   const from = dragFrom.value
@@ -1922,18 +2011,52 @@ function applyDrop(list, targetPid, where) {
   const pids = dragPids.value.length ? dragPids.value : [pid]
   if (list === 'active') {
     const beforeId = targetPid ? beforeIdFor('active', targetPid, where) : null
-    if (from === 'active') modStore.moveActiveManyBefore(pids, beforeId)
-    else modStore.enableMods(pids, beforeId)
+    if (from === 'active') {
+      modStore.moveActiveManyBefore(pids, beforeId)
+    } else {
+      modStore.enableMods(pids, beforeId)
+      dropDeselect(pids)
+    }
     return
   }
   const beforeId = targetPid ? beforeIdFor('inactive', targetPid, where) : null
-  if (from === 'active') modStore.disableMods(pids, beforeId)
-  else modStore.reorderInactiveManyBefore(pids, beforeId)
+  if (from === 'active') {
+    modStore.disableMods(pids, beforeId)
+    dropDeselect(pids)
+  } else {
+    modStore.reorderInactiveManyBefore(pids, beforeId)
+  }
 }
 
+// 自动排序前先补货检查(RimSort Dependency Manager 语义):缺硬依赖弹确认层,
+// 补齐/跳过/取消;什么都不缺时静默直排,不加任何摩擦
+const depCheckOpen = ref(false)
+const depReport = ref(null)
+
 async function onAutoSort() {
+  const report = await modStore.checkMissingDependencies()
+  if (report) {
+    depReport.value = report
+    depCheckOpen.value = true
+    return
+  }
+  await runAutoSort()
+}
+
+async function runAutoSort() {
   await modStore.autoSort()
   await modStore.loadIssues()
+}
+
+async function onDepApply(selectedIds) {
+  depCheckOpen.value = false
+  if (selectedIds.length) modStore.enableMods(selectedIds)
+  await runAutoSort()
+}
+
+async function onDepSkip() {
+  depCheckOpen.value = false
+  await runAutoSort()
 }
 
 async function onSave() {
