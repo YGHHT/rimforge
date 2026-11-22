@@ -1,7 +1,18 @@
 <template>
   <div class="space-y-4">
+    <!-- 子页签:五个区块分区展示,不再一长页堆叠 -->
+    <div class="flex gap-1 overflow-x-auto border-b border-border-base pb-1">
+      <TabButton
+        v-for="tab in mcpTabs"
+        :key="tab.id"
+        :active="mcpTab === tab.id"
+        @click="mcpTab = tab.id"
+      >
+        {{ tab.label }}
+      </TabButton>
+    </div>
     <!-- 服务开关 -->
-    <section class="rounded-md border border-border-base bg-bg-muted p-3">
+    <section v-show="mcpTab === 'service'" class="rounded-md border border-border-base bg-bg-muted p-3">
       <h4 class="mb-2 text-xs font-bold text-text-dim">MCP HTTP 服务</h4>
       <div class="flex items-center gap-3">
         <button
@@ -62,7 +73,7 @@
     </section>
 
     <!-- 连接日志 -->
-    <section class="rounded-md border border-border-base bg-bg-muted p-3">
+    <section v-show="mcpTab === 'logs'" class="rounded-md border border-border-base bg-bg-muted p-3">
       <div class="mb-2 flex items-center gap-2">
         <h4 class="text-xs font-bold text-text-dim">连接日志（最近 200 条）</h4>
         <button type="button" class="ml-auto text-[0.65rem] text-text-dim underline hover:text-text-main" @click="loadEvents">刷新</button>
@@ -82,7 +93,7 @@
     </section>
 
     <!-- 密钥管理 -->
-    <section class="rounded-md border border-border-base bg-bg-muted p-3">
+    <section v-show="mcpTab === 'keys'" class="rounded-md border border-border-base bg-bg-muted p-3">
       <h4 class="mb-2 text-xs font-bold text-text-dim">客户端密钥</h4>
       <div class="mb-2 flex items-center gap-1.5">
         <input
@@ -139,7 +150,7 @@
     </section>
 
     <!-- 客户端配置片段 -->
-    <section class="rounded-md border border-border-base bg-bg-muted p-3">
+    <section v-show="mcpTab === 'clients'" class="rounded-md border border-border-base bg-bg-muted p-3">
       <div class="mb-2 flex flex-wrap items-center gap-2">
         <h4 class="text-xs font-bold text-text-dim">客户端配置</h4>
         <span class="text-[0.6rem] text-text-subtle">密钥只用于本机生成片段，不写盘</span>
@@ -187,7 +198,7 @@
     </section>
 
     <!-- 审计 -->
-    <section class="rounded-md border border-border-base bg-bg-muted p-3">
+    <section v-show="mcpTab === 'audit'" class="rounded-md border border-border-base bg-bg-muted p-3">
       <div class="mb-2 flex items-center">
         <h4 class="text-xs font-bold text-text-dim">调用审计（最近 20 条）</h4>
         <button type="button" class="ml-auto text-[0.65rem] text-text-dim underline hover:text-text-main" @click="modStore.getAudit()">刷新</button>
@@ -226,9 +237,20 @@ import { useConfirmStore } from '../stores/confirm'
 import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
 import CommonSwitch from './CommonSwitch.vue'
+import TabButton from './TabButton.vue'
 
 const modStore = useModStore()
 const confirm = useConfirmStore()
+
+// MCP 页子页签:服务 / 密钥 / 客户端配置 / 日志 / 审计,分区展示不再一长页
+const mcpTabs = [
+  { id: 'service', label: '服务' },
+  { id: 'keys', label: '密钥' },
+  { id: 'clients', label: '客户端配置' },
+  { id: 'logs', label: '日志' },
+  { id: 'audit', label: '审计' },
+]
+const mcpTab = ref('service')
 
 const port = ref(18971)
 const createdKey = ref('')

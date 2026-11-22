@@ -42,6 +42,9 @@ export const useModStore = defineStore('mods', {
     communityRules: [],
     ruleConflicts: [],
     userData: {},
+    // 全量模组元数据缓存(packageId → 最近一次后端元数据):扫描未完成时列表
+    // 只能给出"只有 packageId 的占位对象",这个缓存防止已知名字/来源被占位冲掉
+    modsById: {},
     // 译名库(个人覆盖层 + mod_names 第六库合并结果):packageId → 中文名
     nameDb: {},
     versionReport: null,
@@ -74,9 +77,21 @@ export const useModStore = defineStore('mods', {
   actions: {
     orderedMods(ids) {
       const pool = new Map()
+      for (const [pid, mod] of Object.entries(this.modsById)) pool.set(pid, mod)
       for (const mod of this.activeMods) pool.set(mod.packageId, mod)
       for (const mod of this.inactiveMods) pool.set(mod.packageId, mod)
       return ids.map((pid) => pool.get(pid) || { packageId: pid, name: pid })
+    },
+
+    // 把后端给过的模组元数据沉淀进持久缓存:扫描进行中(数据目录还没扫完)时
+    // workspace 只能给出"只有 packageId 的占位",启用/停用移动这些占位会让
+    // 已知的名字/来源(如官方模组的 Ludeon 星标)退化成"本地文件夹"显示
+    absorbModMeta(items) {
+      for (const mod of items || []) {
+        if (mod?.packageId && (mod.name || mod.source)) {
+          this.modsById[mod.packageId] = mod
+        }
+      }
     },
     setMods(mods, activeIds, options = {}) {
       if (options.record !== false) {
@@ -114,9 +129,13 @@ export const useModStore = defineStore('mods', {
         this.activeIds = res.items.map((item) => item.packageId)
         this.lastLoadedIds = [...this.activeIds]
         this.live = true
+        this.absorbModMeta(res.items)
       }
       const inactive = await call('get_inactive_mods')
-      if (inactive?.items) this.inactiveMods = inactive.items
+      if (inactive?.items) {
+        this.inactiveMods = inactive.items
+        this.absorbModMeta(inactive.items)
+      }
       const meta = await call('get_meta')
       if (meta?.mode) this.meta = meta
       if (this.meta?.temp_ids) this.tempIds = this.meta.temp_ids
@@ -340,8 +359,18 @@ export const useModStore = defineStore('mods', {
       this.reorderInactiveManyBefore([packageId], beforeId)
     },
     async autoSort() {
-      const res = await call('auto_sort')
+      // 前端实时清单是真相源:拖动/弹窗补依赖都还没落盘,必须显式传给后端,
+      // 否则后端按磁盘配置的旧清单排,新启用的模组会被排序结果覆盖掉
+      const res = await call('auto_sort', [...this.activeIds])
       if (res && res.sorted_ids) {
+        // 游戏内启用后保存的模组(外部修改)被后端并入排序:从停用列表摘掉,
+        // 否则同一个模组两区重复显示
+        const merged = Array.isArray(res.external_merged) ? res.external_merged : []
+        if (merged.length) {
+          const mergedSet = new Set(merged)
+          this.inactiveMods = this.inactiveMods.filter((mod) => !mergedSet.has(mod.packageId))
+          toast.info(`检测到 ModsConfig 在外部被修改，已把外部启用的 ${merged.length} 个模组并入排序`)
+        }
         this.setMods(this.orderedMods(res.sorted_ids), res.sorted_ids)
         this.sortWarnings = Array.isArray(res.warnings) ? res.warnings : []
         const moved = res.sorted_ids.length
@@ -356,6 +385,15 @@ export const useModStore = defineStore('mods', {
         )
       }
       return res
+    },
+    // 排序前补货检查:启用区缺的硬依赖清单;无可补项返回 null,调用方直接排序。
+    // 传实时清单:弹窗补过的货只在前端没落盘,不传的话同一批会被反复报"未启用"
+    async checkMissingDependencies() {
+      const res = await call('check_missing_dependencies', [...this.activeIds])
+      if (!res?.ok) return null
+      const inactive = Array.isArray(res.inactive) ? res.inactive : []
+      const uninstalled = Array.isArray(res.uninstalled) ? res.uninstalled : []
+      return inactive.length || uninstalled.length ? { inactive, uninstalled } : null
     },
     async applySort() {
       const res = await call('apply_sort', this.activeIds)
@@ -381,7 +419,8 @@ export const useModStore = defineStore('mods', {
       return res
     },
     async loadIssues() {
-      const res = await call('get_issues')
+      // 传实时清单:诊断对象必须是屏幕上这份,否则拖动/补货后报的全是幻影错误
+      const res = await call('get_issues', [...this.activeIds])
       if (Array.isArray(res)) this.issues = res
     },
     async loadSnapshots() {
@@ -507,6 +546,12 @@ export const useModStore = defineStore('mods', {
     async openDebugFolder() {
       const res = await call('open_debug_folder')
       if (res?.error) toast.error(res.error.message)
+      return res
+    },
+    async openDevtools() {
+      const res = await call('open_devtools')
+      if (res?.ok) toast.success('已打开 DevTools')
+      else if (res?.error) toast.error(res.error.message)
       return res
     },
     async loadUserRules() {

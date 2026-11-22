@@ -20,6 +20,7 @@ from typing import Any
 
 from ..core.errors import ErrorCode, RimForgeError
 from ..core.models import ModRule
+from .external_dbs import normalize_local_path, resolve_local_path
 
 DEFAULT_RULES_URL = (
     "https://github.com/RimSort/Community-Rules-Database/archive/refs/heads/main.zip"
@@ -58,6 +59,7 @@ class RulesDbService:
     def __init__(self, data_root: Path, url: str = DEFAULT_RULES_URL) -> None:
         self.default_url = url
         self._config_path = data_root / "db_sources.json"
+        self._data_root = data_root
         self._dir = data_root / DB_DIR_NAME / RULES_DIR_NAME
         self._rules_path = self._dir / RULES_FILE
         self._meta_path = self._dir / META_FILE
@@ -69,6 +71,7 @@ class RulesDbService:
         self.local_path = ""
         self.fallbacks: list[str] | None = None
         self.apply_source()
+        self.migrate_legacy_local_path()
 
     def configure(self, mode: str, url: str = "", repo: str = "", local_path: str = "", fallbacks: list[str] | None = None) -> dict[str, Any]:
         """保存社区规则库来源;配置与外部 DB 同文件(db_sources.json),键 = community_rules。"""
@@ -80,7 +83,12 @@ class RulesDbService:
             configs = {}
         if not isinstance(configs, dict):
             configs = {}
-        entry: dict[str, Any] = {"mode": mode, "url": url.strip(), "repo": repo.strip(), "local": local_path.strip()}
+        entry: dict[str, Any] = {
+            "mode": mode,
+            "url": url.strip(),
+            "repo": repo.strip(),
+            "local": normalize_local_path(local_path, self._data_root),
+        }
         if fallbacks is not None:
             entry["fallbacks"] = [str(f).strip() for f in fallbacks if str(f).strip()]
         configs["community_rules"] = entry
@@ -123,9 +131,29 @@ class RulesDbService:
                 out.append(entry)
         return [url for url in out if url and url != self.url]
 
+    def migrate_legacy_local_path(self) -> bool:
+        """老配置一次性迁移:安装目录内的绝对 local 改存相对路径(幂等,启动时调)。"""
+        try:
+            configs = json.loads(self._config_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(configs, dict):
+            return False
+        entry = configs.get("community_rules")
+        if not isinstance(entry, dict) or not entry.get("local"):
+            return False
+        normalized = normalize_local_path(str(entry["local"]), self._data_root)
+        if normalized == str(entry["local"]):
+            return False
+        entry["local"] = normalized
+        self._config_path.parent.mkdir(parents=True, exist_ok=True)
+        self._config_path.write_text(json.dumps(configs, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.apply_source()
+        return True
+
     def _local_payload(self) -> dict[str, object]:
         """本地来源:.json 直读(communityRules 文档);.zip 走 _extract_rules。"""
-        path = Path(self.local_path)
+        path = resolve_local_path(self.local_path, self._data_root)
         if not path.exists():
             raise RimForgeError(ErrorCode.NOT_FOUND, f"本地文件不存在: {path}")
         if path.suffix.lower() == ".json":

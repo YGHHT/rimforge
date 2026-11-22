@@ -249,7 +249,7 @@
         </div>
         <div v-else-if="ui.settingsTab === 'sorting'" class="space-y-3 text-xs">
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
-            <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">默认排序策略（当前会话）</p>
+            <p class="mb-2 text-[0.65rem] font-bold text-text-subtle">默认排序策略（持久保存，自动排序时生效）</p>
             <select v-model="strategy" class="w-full rounded-md border border-border-base bg-bg-inset px-2 py-1.5 text-xs text-text-main outline-none" @change="modStore.saveSetting('sort_strategy', strategy)">
               <option value="weighted-topological">加权拓扑（推荐，按权重 + 规则）</option>
               <option value="classic">经典传播（约束同权,顺序靠基础权重）</option>
@@ -288,7 +288,8 @@
             <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">数据目录</p>
             <p class="break-all font-mono text-[0.65rem] text-text-dim">data/（ModsConfig.xml、快照、MCP 密钥）</p>
           </div>
-          <div class="rounded-md border border-border-base bg-bg-muted p-3">
+          <!-- 调试入口默认隐藏:手改 data/settings.json 加 "debug_unlock": true 后才显示 -->
+          <div v-if="modStore.settings?.debug_unlock" class="rounded-md border border-border-base bg-bg-muted p-3">
             <div class="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -301,12 +302,19 @@
               <button
                 type="button"
                 class="ml-auto flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                title="调试模式下可用 F12 开关;启动时已带 --debug 的话 F12 也一直可用"
+                @click="modStore.openDevtools()"
+              ><AppIcon name="wrench" :size="11" />打开 DevTools</button>
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] text-text-subtle hover:bg-bg-hover hover:text-text-main"
                 @click="modStore.openDebugFolder()"
               ><AppIcon name="folder-open" :size="11" />打开调试文件夹</button>
             </div>
             <p class="mt-1.5 text-[0.6rem] leading-4 text-text-subtle">
               正常运行之上叠加所有调试内容，实时生效：真实游戏接入、模组、排序、MCP 一切照常，额外并入外部调试日志与详细日志（data/logs/rimforge.log）；关闭后仅移除调试内容。
               把 Player.log 等日志文件放进 <span class="font-mono">data/debug/</span> 文件夹即可导入，诊断页 → 日志直接查看；不注入任何演示日志，没有文件就是空状态。
+              调试模式下 WebView2 DevTools 可用：F12 或上方按钮打开（本次启动即已开调试则 F12 直接生效；中途开启调试的用按钮，免重启）。
             </p>
           </div>
         </div>

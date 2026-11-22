@@ -166,7 +166,7 @@ export default {
       hint: '只填「游戏目录」即可：Mods / 工坊目录会自动推导；未填 ModsConfig.xml 时默认使用安装目录下 data/ModsConfig.xml。',
     },
     sorting: {
-      strategy: '默认排序策略（当前会话）',
+      strategy: '默认排序策略（持久保存，自动排序时生效）',
       weighted: '加权拓扑（推荐，按权重 + 规则）',
       alphabetical: '字母序（仅调试用）',
       weightedDesc: '加权拓扑按核心 → 框架 → 库 → 内容的权重分层，叠加 loadAfter / loadBefore / force 规则；选择后立即保存并影响自动排序与 MCP 排序工具。',

@@ -12,9 +12,9 @@
     <TourOverlay />
     <CommandPalette v-model:open="ui.paletteOpen" />
     <DiffOverlay v-model:open="ui.diffOpen" />
+    <ImportOrderOverlay v-if="ui.importOpen" :preset="ui.importPreset" @close="ui.importOpen = false" />
     <IssuesOverlay v-model:open="ui.issuesOpen" />
     <HelpOverlay v-model:open="ui.helpOpen" />
-    <ImportOrderOverlay v-if="ui.importOpen" :preset="ui.importPreset" @close="ui.importOpen = false" />
     <FirstRunSetup v-model:open="ui.firstRunOpen" />
     <ConflictResolver />
     <AppConfirm />
@@ -34,9 +34,9 @@ import AppConfirm from './components/AppConfirm.vue'
 import AppContextMenu from './components/AppContextMenu.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import DiffOverlay from './components/DiffOverlay.vue'
+import ImportOrderOverlay from './components/ImportOrderOverlay.vue'
 import IssuesOverlay from './components/IssuesOverlay.vue'
 import HelpOverlay from './components/HelpOverlay.vue'
-import ImportOrderOverlay from './components/ImportOrderOverlay.vue'
 import FirstRunSetup from './components/FirstRunSetup.vue'
 import TourOverlay from './components/TourOverlay.vue'
 import SortingPage from './pages/SortingPage.vue'
@@ -99,13 +99,14 @@ function onKeydown(event) {
     return
   }
   const ctrl = event.ctrlKey || event.metaKey
-  if (!ctrl) return
-  if (event.key.toLowerCase() === 'k') {
+  if (!ctrl || event.altKey) return
+  // Shift 组合(Ctrl+Shift+K/S…)留给人家的习惯,不触发命令面板/保存
+  if (event.key.toLowerCase() === 'k' && !event.shiftKey) {
     event.preventDefault()
     ui.paletteOpen = !ui.paletteOpen
     return
   }
-  if (event.key.toLowerCase() === 's') {
+  if (event.key.toLowerCase() === 's' && !event.shiftKey) {
     event.preventDefault()
     if (ui.activePage === 'sorting') void modStore.applySort()
     return
@@ -126,6 +127,7 @@ function onKeydown(event) {
   if (event.key.toLowerCase() === 'd') {
     if (ui.activePage !== 'sorting') return
     event.preventDefault()
+    ui.diffBaseline = null
     ui.diffOpen = true
     return
   }
@@ -151,6 +153,7 @@ onMounted(async () => {
     const parsed = res?.parsed
     if (!parsed?.action) return
     if (parsed.action === 'import' && parsed.code) {
+      // 分享码落回排序页的导入浮层,预填并自动对比(只进不出)
       ui.importPreset = parsed.code
       ui.importOpen = true
     } else if (parsed.action === 'page' && parsed.page) {

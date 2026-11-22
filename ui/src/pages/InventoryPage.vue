@@ -451,7 +451,7 @@
               <div v-if="selectedIssues.length" class="mt-3">
                 <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">问题（{{ selectedIssues.length }}）</p>
                 <div v-for="issue in selectedIssues" :key="issue.id" class="mb-1.5 rounded-md border border-border-base bg-bg-muted p-1.5">
-                  <span class="mr-1 rounded px-1 text-[0.6rem]" :class="severityClass(issue.severity)">{{ severityLabel(issue.severity) }}</span>
+                  <span class="mr-1 rounded px-1 text-[0.6rem]" :class="severityClass(issue)">{{ severityLabel(issue) }}</span>
                   <span class="text-[0.65rem] leading-4">{{ issue.message }}</span>
                   <p v-for="(action, i) in issue.suggested_actions" :key="i" class="mt-0.5 text-[0.65rem] text-text-subtle">建议：{{ action }}</p>
                 </div>
@@ -957,15 +957,18 @@ function sourceClass(source) {
     local: 'bg-accent-primary/15 text-accent-primary',
   }[source] || 'bg-bg-active text-text-dim'
 }
-function severityLabel(severity) {
-  return { error: '错误', warning: '警告', info: '提示' }[severity] || severity
+function severityLabel(issue) {
+  // 软警告(Issue.soft):Waylith 1.7 兼容 1.6 模组,低强度展示
+  if (issue.soft && issue.severity === 'warning') return '软警告'
+  return { error: '错误', warning: '警告', info: '提示' }[issue.severity] || issue.severity
 }
-function severityClass(severity) {
+function severityClass(issue) {
+  if (issue.soft && issue.severity === 'warning') return 'bg-accent-warn/10 text-accent-warn/70'
   return {
     error: 'bg-accent-danger/15 text-accent-danger',
     warning: 'bg-accent-warn/15 text-accent-warn',
     info: 'bg-bg-active text-text-dim',
-  }[severity] || 'bg-bg-active text-text-dim'
+  }[issue.severity] || 'bg-bg-active text-text-dim'
 }
 function formatTime(value) {
   if (!value) return '—'

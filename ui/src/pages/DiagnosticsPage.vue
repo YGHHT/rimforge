@@ -145,7 +145,7 @@
       <p v-if="!modStore.issues.length" class="p-4 text-center text-xs text-text-subtle">未发现问题。</p>
         <div v-for="issue in modStore.issues" :key="issue.id" class="mb-1.5 rounded-md border border-border-base bg-bg-muted p-2.5">
           <div class="flex items-center gap-1.5">
-            <span class="rounded px-1 text-[0.6rem] font-bold" :class="severityClass(issue.severity)">{{ severityLabel(issue.severity) }}</span>
+            <span class="rounded px-1 text-[0.6rem] font-bold" :class="severityClass(issue)">{{ severityLabel(issue) }}</span>
             <span class="rounded bg-bg-active px-1 font-mono text-[0.6rem] text-text-dim">{{ issue.type }}</span>
             <button
               v-for="mod in issue.mods"
@@ -628,8 +628,14 @@ function levelClass(level) {
   }[level] || 'bg-bg-active text-text-dim'
 }
 
-function severityLabel(severity) {
-  return { error: '错误', warning: '警告', info: '提示' }[severity] || severity
+// 软警告(Issue.soft):Waylith 1.7 兼容 1.6 模组,低强度展示
+function softWarning(issue) {
+  return issue.soft === true && issue.severity === 'warning'
+}
+
+function severityLabel(issue) {
+  if (softWarning(issue)) return '软警告'
+  return { error: '错误', warning: '警告', info: '提示' }[issue.severity] || issue.severity
 }
 
 function formatSize(chars) {
@@ -638,11 +644,12 @@ function formatSize(chars) {
   if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`
   return `${size} 字`
 }
-function severityClass(severity) {
+function severityClass(issue) {
+  if (softWarning(issue)) return 'bg-accent-warn/10 text-accent-warn/70'
   return {
     error: 'bg-accent-danger/15 text-accent-danger',
     warning: 'bg-accent-warn/15 text-accent-warn',
     info: 'bg-bg-active text-text-dim',
-  }[severity] || 'bg-bg-active text-text-dim'
+  }[issue.severity] || 'bg-bg-active text-text-dim'
 }
 </script>

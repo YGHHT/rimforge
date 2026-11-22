@@ -38,7 +38,7 @@
       <div class="mt-2 grid grid-cols-1 gap-1.5 md:grid-cols-3">
         <div class="rounded border border-border-base/60 bg-bg-muted p-2.5 text-[0.65rem] leading-4">
           <p class="mb-1 text-xs font-bold">RimSort 用户</p>
-          <p>清单导入/导出 → 排序页「导入清单」「复制排序」</p>
+          <p>清单导入/对比 → 「对比」页;导出 → 排序页「复制排序」</p>
           <p>Modlist History → 排序页「备份」页签</p>
           <p>RuleEditor → 排序页右栏「规则」页签;Databases → 设置「数据库」页签</p>
           <p>duplicate/missing 面板 → 诊断页</p>
@@ -46,7 +46,7 @@
         <div class="rounded border border-border-base/60 bg-bg-muted p-2.5 text-[0.65rem] leading-4">
           <p class="mb-1 text-xs font-bold">RimCrow 用户</p>
           <p>工作台/库矩阵 → 工作台 + 模组页</p>
-          <p>RC- 分享码 → 排序页「导入清单」直接粘贴</p>
+          <p>RC- 分享码 → 「对比」页直接粘贴</p>
           <p>规则来源优先级 → 排序页右栏「规则」页签(可调)</p>
           <p>残留清理/贴图优化 → 模组页浮层 / 贴图页</p>
         </div>

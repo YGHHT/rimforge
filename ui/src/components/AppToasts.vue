@@ -8,6 +8,7 @@
     >
       <span class="mr-1 font-bold" :class="textClass(item.type)">{{ typeLabel(item.type) }}</span>
       <span class="text-text-main">{{ item.message }}</span>
+      <span v-if="item.count > 1" class="ml-1 text-text-dim">×{{ item.count }}</span>
       <button
         v-if="item.action"
         type="button"

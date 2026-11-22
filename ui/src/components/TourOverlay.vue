@@ -80,6 +80,21 @@ const modStore = useModStore()
 const cleanupFns = ref([])
 const box = ref(null)
 
+// 高亮框跟随重测:首装场景下教程开跑时工作区还在异步加载数据,布局没稳定,
+// 一次性 getBoundingClientRect 会把框钉在错位的位置;活动期间低频重测 +
+// 滚动/resize 即时重测,框永远贴着目标。
+let measureTimer = null
+function startMeasureLoop() {
+  stopMeasureLoop()
+  measureTimer = setInterval(measure, 500)
+}
+function stopMeasureLoop() {
+  if (measureTimer) {
+    clearInterval(measureTimer)
+    measureTimer = null
+  }
+}
+
 const active = computed(() => ui.tutorial.status !== 'idle' && !!ui.tutorial.name)
 const tutorial = computed(() => TUTORIALS[ui.tutorial.name] || null)
 const steps = computed(() => tutorial.value?.steps || [])
@@ -223,17 +238,25 @@ watch(
   { immediate: true },
 )
 
-// 窗口尺寸变化时重算高亮框
+watch(active, (on) => (on ? startMeasureLoop() : stopMeasureLoop()), { immediate: true })
+
+// 窗口尺寸/任意容器滚动变化时重算高亮框(capture 捕获内部滚动区)
 window.addEventListener('resize', measure)
+window.addEventListener('scroll', measure, { capture: true, passive: true })
 onBeforeUnmount(() => {
   cleanupWait()
+  stopMeasureLoop()
   window.removeEventListener('resize', measure)
+  window.removeEventListener('scroll', measure, { capture: true })
 })
 </script>
 
 <style scoped>
 .tour-breathe {
   animation: tour-breathe 1.2s ease-in-out infinite alternate;
+  /* 呼吸动画叠 9999px 聚光阴影会逐帧全屏重绘(首装低配机的"卡顿感"),图层隔离 */
+  will-change: filter;
+  contain: layout;
 }
 .tour-blue {
   border-color: #3b82f6;

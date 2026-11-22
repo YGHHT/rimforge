@@ -46,6 +46,33 @@ DEFAULT_LOCAL_SOURCES: dict[str, str] = {
 }
 
 
+def normalize_local_path(path: str, data_root: Path) -> str:
+    """持久化本地库路径:安装目录内的绝对路径转存相对(如 ``数据库/steamDB.json``)。
+
+    用户安装后 db_sources.json 里不再固化 ``D:\\...`` 这类盘符绝对路径——
+    安装目录整体搬家/换机重装,随包的种子文件依然可用;安装目录之外
+    (用户自定义外部库)保持绝对路径原样。
+    """
+    raw = str(path).strip()
+    if not raw:
+        return ""
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        return raw
+    try:
+        return candidate.resolve().relative_to(data_root.resolve()).as_posix()
+    except ValueError:
+        return raw
+
+
+def resolve_local_path(path: str, data_root: Path) -> Path:
+    """还原本地库路径:相对路径以 data_root(安装目录的 data/)为基准解析。"""
+    candidate = Path(str(path).strip())
+    if candidate.is_absolute():
+        return candidate
+    return data_root / candidate
+
+
 @dataclass(slots=True)
 class ExternalDbStatus:
     name: str
@@ -81,6 +108,7 @@ class ExternalZipDb:
         self.name = name
         self.default_url = url
         self._config_path = config_path or data_root / "db_sources.json"
+        self._data_root = data_root
         self.mode = "url"
         self.url = url
         self.repo = ""
@@ -103,7 +131,12 @@ class ExternalZipDb:
         if mode not in VALID_SOURCE_MODES:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, f"未知来源模式: {mode}")
         configs = self._read_configs()
-        entry: dict[str, Any] = {"mode": mode, "url": url.strip(), "repo": repo.strip(), "local": local_path.strip()}
+        entry: dict[str, Any] = {
+            "mode": mode,
+            "url": url.strip(),
+            "repo": repo.strip(),
+            "local": normalize_local_path(local_path, self._data_root),
+        }
         if fallbacks is not None:
             entry["fallbacks"] = [str(f).strip() for f in fallbacks if str(f).strip()]
         configs[self.name] = entry
@@ -144,9 +177,24 @@ class ExternalZipDb:
     def source_info(self) -> dict[str, Any]:
         return {"name": self.name, "mode": self.mode, "url": self.url, "repo": self.repo, "local": self.local_path}
 
+    def migrate_legacy_local_path(self) -> bool:
+        """老配置一次性迁移:安装目录内的绝对 local 改存相对路径(幂等)。"""
+        configs = self._read_configs()
+        entry = configs.get(self.name)
+        if not isinstance(entry, dict) or not entry.get("local"):
+            return False
+        normalized = normalize_local_path(str(entry["local"]), self._data_root)
+        if normalized == str(entry["local"]):
+            return False
+        entry["local"] = normalized
+        self._config_path.parent.mkdir(parents=True, exist_ok=True)
+        self._config_path.write_text(json.dumps(configs, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.apply_source()
+        return True
+
     def _local_payload(self) -> dict[str, Any]:
         """本地来源:.zip 走解包抽取;.json 直读(用户自定义数据库目录存裸 JSON)。"""
-        path = Path(self.local_path)
+        path = resolve_local_path(self.local_path, self._data_root)
         if not path.exists():
             raise RimForgeError(ErrorCode.NOT_FOUND, f"本地文件不存在: {path}")
         if path.suffix.lower() == ".json":
@@ -273,17 +321,21 @@ class ExternalDbManager:
             name: ExternalZipDb(name, url, data_root, config_path=config_path)
             for name, url in DATABASES.items()
         }
-        # 缺省本地来源:未配置过的库自动落到本地种子文件;本地文件存在则每次启动同步进
-        # 缓存(译名种子可能被外部脚本更新,启动即生效;本地 json 秒级,不拖启动)
+        # 缺省本地来源:未配置过的库自动落到本地种子文件(存相对路径,随安装目录走);
+        # 本地文件存在则每次启动同步进缓存(译名种子可能被外部脚本更新,启动即生效;
+        # 本地 json 秒级,不拖启动)
         for name, relative in DEFAULT_LOCAL_SOURCES.items():
             db = self._dbs.get(name)
             if db is None:
                 continue
             if not db._read_configs().get(name):
-                db.configure("local", local_path=str((data_root / relative).resolve()))
-            if db.mode == "local" and db.local_path and Path(db.local_path).exists():
+                db.configure("local", local_path=relative)
+            if db.mode == "local" and db.local_path and resolve_local_path(db.local_path, data_root).exists():
                 with suppress(RimForgeError):
                     db.update()
+        # 旧版 db_sources.json 里固化的安装目录绝对路径,启动时一次性转相对
+        for db in self._dbs.values():
+            db.migrate_legacy_local_path()
 
     def configure(self, name: str, mode: str, url: str = "", repo: str = "", local_path: str = "") -> dict[str, Any]:
         db = self.get(name)

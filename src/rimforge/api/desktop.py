@@ -69,6 +69,11 @@ def run_desktop(debug: bool = False) -> int:
             "或把 ui/dist 放到 exe 同目录。</div></body>"
         )
 
+    # 调试模式(data/settings.json 的 debug)同样开整会话 DevTools:F12 原生可用;
+    # 不自动弹窗(pywebview 默认 debug 即弹),按需打开——F12 或 设置→高级 按钮。
+    webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
+    debug_session = debug or bool(bridge.get_setting("debug"))
+
     window = webview.create_window(
         "RimForge",
         width=1280,
@@ -98,9 +103,10 @@ def run_desktop(debug: bool = False) -> int:
         os._exit(0)
 
     def _on_closing() -> bool | None:
-        # 「关闭到托盘」开着且不是托盘「退出」发起的关闭:隐藏窗口并取消关闭,
-        # 进程与 MCP 服务常驻;托盘菜单「显示主窗口」恢复。
-        if not tray.exiting and tray.hide_on_close:
+        # 「关闭到托盘」开着且托盘图标真的活着,才拦截 ✕:隐藏窗口并取消关闭,
+        # 进程与 MCP 服务常驻;托盘菜单「显示主窗口」恢复。托盘没起来时
+        # 绝不能藏窗口(那会成为永远无法恢复的僵尸),直接走真正的关闭。
+        if not tray.exiting and tray.can_hide_to_tray:
             logger.info("desktop window close intercepted; hiding to tray")
             tray.minimize_to_tray()
             return False  # pywebview: closing 事件返回 False 取消关闭
@@ -139,13 +145,36 @@ def run_desktop(debug: bool = False) -> int:
     if debug:
         threading.Thread(target=_notify_ready, daemon=True).start()
 
+    def _repaint_nudge() -> None:
+        """启动后主动踢两次全屏重绘。
+
+        全新安装后的首启,WebView2 profile 刚创建、首帧合成偶发与窗口 DPI 不同步,
+        表现为页面错位/发滞,任何全屏重绘(切页、截图工具)后才恢复。这里在
+        1.5s/3.0s 各做一次 translateZ(0)+resize 的无害重绘提示,把环境性问题
+        压成不可感知;评估失败(窗口已关)直接忽略。
+        """
+        import time
+
+        nudge = (
+            "document.documentElement.style.transform='translateZ(0)';"
+            "requestAnimationFrame(()=>{document.documentElement.style.transform='';"
+            "window.dispatchEvent(new Event('resize'))})"
+        )
+        for _ in range(2):
+            time.sleep(1.5)
+            if window is not None:
+                with suppress(Exception):
+                    window.evaluate_js(nudge)
+
+    threading.Thread(target=_repaint_nudge, daemon=True).start()
+
     # WebView2 默认 private_mode 每次启动换一个临时 profile，localStorage
     # (主题、列宽、教程完成标记) 全部丢失，教程就会每次重弹。改用安装目录
     # 下的持久 profile；mkdir 失败时退回 pywebview 默认的 %APPDATA%\pywebview。
     storage_dir = bridge.root / "data" / "webview"
     with suppress(OSError):
         storage_dir.mkdir(parents=True, exist_ok=True)
-    start_kwargs: dict[str, Any] = {"debug": debug, "private_mode": False}
+    start_kwargs: dict[str, Any] = {"debug": debug_session, "private_mode": False}
     if storage_dir.is_dir():
         start_kwargs["storage_path"] = str(storage_dir)
 
