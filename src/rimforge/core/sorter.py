@@ -10,11 +10,14 @@ Behaviour follows RimCrow's algorithm, reimplemented from scratch:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import ErrorCode, RimForgeError
 from .models import EffectiveRules, Issue, IssueSeverity, Mod, ModRule, RuleType
+
+logger = logging.getLogger(__name__)
 
 WEIGHT_SOURCE_BASE = 100
 WEIGHT_FORCE_BONUS = 1_000_000
@@ -38,10 +41,10 @@ KNOWN_TIER_ZERO_MODS = frozenset(
     }
 )
 
-# Tier zero 内部规范序:池内通常零约束且权重全等,不加锚时 Kahn 弹出序退化为 set
-# 迭代序——每进程随机(PYTHONHASHSEED),PyInstaller 构建则钉成一次任意抽签,
-# Core 会落到 DLC 之后。负值锚定 prepatcher → harmony → core → DLC 按发行序;
-# 边约束在 Kahn 中优先于锚,仅作无约束时的平局裁决。
+# Tier zero 内部规范序:池内通常零约束且权重全等,不加锚时 Kahn 弹出序退化为
+# 当前清单序——用户把 Core 拖到 DLC 后时无锚跟随现状。负值锚定
+# prepatcher → harmony → core → DLC 按发行序;边约束在 Kahn 中优先于锚,
+# 仅作无约束时的平局裁决。(普通节点的平局已统一为当前清单序,见 _weighted_kahn)
 CANON_TIER_ZERO_ORDER: tuple[str, ...] = (
     "o21s.prepatcher",
     "brrainz.harmony",
@@ -153,9 +156,11 @@ def _find_cycle(start: str, edges: dict[tuple[str, str], _WeightedEdge]) -> list
 
 
 def _break_cycles(edges: dict[tuple[str, str], _WeightedEdge]) -> list[SortWarning]:
-    """Break cycles by removing the weakest edge per cycle."""
+    """Break cycles by removing the weakest edge per cycle.
+
+    起点按 sorted 遍历:set 迭代序会让同一份规则的破环选择跨进程抽签。"""
     warnings: list[SortWarning] = []
-    for source in {src for src, _ in edges}:
+    for source in sorted({src for src, _ in edges}):
         while True:
             cycle = _find_cycle(source, edges)
             if cycle is None:
@@ -203,10 +208,19 @@ def _weighted_kahn(
     nodes: set[str],
     edges: dict[tuple[str, str], _WeightedEdge],
     base_rank: dict[str, int],
+    order_index: dict[str, int],
 ) -> list[str]:
-    """Stable topological order using weighted Kahn's algorithm."""
+    """Stable topological order using weighted Kahn's algorithm.
+
+    平局裁决 = 当前清单序(order_index):rank 相同的节点按输入位置弹出——
+    无约束模组保持用户现摆的相对顺序,再点一次排序输出不变(幂等)。
+    此前 tie-break 计数器按 set 迭代序发放,跨进程随 PYTHONHASHSEED 抽签,
+    是「每次启动自动排序结果都不一样」的根因(tier zero 曾用负锚修过同类坑,
+    这次把教训泛化到全部节点)。
+    """
     from heapq import heappop, heappush
 
+    _UNPLACED = 1 << 30
     indegree: dict[str, int] = {node: 0 for node in nodes}
     children: dict[str, list[str]] = {node: [] for node in nodes}
     for src, dst in edges:
@@ -214,11 +228,12 @@ def _weighted_kahn(
             indegree[dst] += 1
             children[src].append(dst)
     heap: list[tuple[int, int, str]] = []
-    tiebreak = 0
     for node, degree in indegree.items():
         if degree == 0:
-            heappush(heap, (base_rank.get(node, DEFAULT_BASE_WEIGHT), tiebreak, node))
-            tiebreak += 1
+            heappush(
+                heap,
+                (base_rank.get(node, DEFAULT_BASE_WEIGHT), order_index.get(node, _UNPLACED), node),
+            )
     ordered: list[str] = []
     while heap:
         _, _, node = heappop(heap)
@@ -226,8 +241,10 @@ def _weighted_kahn(
         for child in children[node]:
             indegree[child] -= 1
             if indegree[child] == 0:
-                heappush(heap, (base_rank.get(child, DEFAULT_BASE_WEIGHT), tiebreak, child))
-                tiebreak += 1
+                heappush(
+                    heap,
+                    (base_rank.get(child, DEFAULT_BASE_WEIGHT), order_index.get(child, _UNPLACED), child),
+                )
     if len(ordered) != len(nodes):
         missing = sorted(nodes - set(ordered))
         raise RimForgeError(
@@ -311,6 +328,10 @@ def sort_mods(
         or pid.lower() in {item.lower() for item in (tier_zero_extra or [])}
     }
     edges = _build_edges(mods, rules)
+    logger.debug(
+        "排序:策略 %s,%d 个模组,%d 条约束边,tier zero %d 个,连锁组 %d 个,平局按当前清单序",
+        strategy, len(mods), len(edges), len(tier_zero), len(interlocks or []),
+    )
     if strategy == "classic":
         # RimCrow classic:约束同权传播,顺序只由 tier/绝对规则/基础权重决定
         for edge in edges:
@@ -322,6 +343,13 @@ def sort_mods(
         for edge, weighted in list(edges.items()):
             edges[edge] = _WeightedEdge(weighted.weight + closure.get(edge[0], 0), weighted.rule)
     warnings = _break_cycles(edges)
+    for warning in warnings:
+        logger.debug(
+            "排序破环:剔除 %s(%s),环 = %s",
+            f"{warning.source_id} -> {warning.target_id}",
+            warning.rule_type,
+            " -> ".join([*warning.cycle, warning.cycle[0]]) if warning.cycle else "?",
+        )
     top, bottom, remaining = _absolute_order(mods, rules)
     base_rank = {
         package_id: rules[package_id].base_weight + rules[package_id].weight_shift
@@ -332,11 +360,14 @@ def sort_mods(
     for index, package_id in enumerate(CANON_TIER_ZERO_ORDER):
         if package_id in tier_zero:
             base_rank[package_id] = _CANON_TIER_ZERO_BASE + index
+    # 平局裁决基准 = 当前清单序(bridge 构建的 mods dict 即前端实时序):
+    # 无约束模组保持现摆顺序,排序幂等,不再跨进程抽签
+    order_index = {pid: index for index, pid in enumerate(mods)}
     middle = remaining - tier_zero
-    top_zero = _weighted_kahn(tier_zero, edges, base_rank) if tier_zero else []
-    middle_sorted = _weighted_kahn(middle, edges, base_rank)
-    top_sorted = _weighted_kahn(set(top) - tier_zero, edges, base_rank) if top else []
-    bottom_sorted = _weighted_kahn(set(bottom), edges, base_rank) if bottom else []
+    top_zero = _weighted_kahn(tier_zero, edges, base_rank, order_index) if tier_zero else []
+    middle_sorted = _weighted_kahn(middle, edges, base_rank, order_index)
+    top_sorted = _weighted_kahn(set(top) - tier_zero, edges, base_rank, order_index) if top else []
+    bottom_sorted = _weighted_kahn(set(bottom), edges, base_rank, order_index) if bottom else []
     ordered = [*top_zero, *top_sorted, *middle_sorted, *bottom_sorted]
     return SortResult(
         sorted_ids=apply_interlocks(ordered, interlocks or []),
