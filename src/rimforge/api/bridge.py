@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import logging
 import os
 import re
 import shlex
@@ -42,7 +43,12 @@ from ..core.plan import ChangePlan, PlanStatus, PlanStore, diff_orders
 from ..core.platform import CREATE_NO_WINDOW
 from ..core.rules import merge_rules, parse_community_rules, rules_from_mod
 from ..core.rules_conflicts import detect_rule_conflicts
-from ..core.sorter import CANON_TIER_ZERO_ORDER, KNOWN_TIER_ZERO_MODS, build_issues_payload, sort_mods
+from ..core.sorter import (
+    CANON_TIER_ZERO_ORDER,
+    KNOWN_TIER_ZERO_MODS,
+    build_issues_payload,
+    sort_mods,
+)
 from ..mcp.auth import SCOPES_READ, SCOPES_READ_WRITE, KeyStore
 from ..mcp.events import McpEventLog
 from ..mcp.stdio_status import read_clients as read_stdio_clients
@@ -101,6 +107,8 @@ from ..services.user_data import UserDataStore
 from ..services.user_rules import UserRulesStore
 from ..tools.read import ReadContext, register_read_tools
 from ..tools.write import WriteContext, register_write_tools
+
+logger = logging.getLogger(__name__)
 
 LOG_READ_CAP = 2_000_000
 PREVIEW_CACHE_LIMIT = 24
@@ -259,6 +267,9 @@ class Bridge:
         self.scan_state = "ready"  # pending | scanning | ready
         self._write_generation = 0
         self._watch_state: dict[str, int] = {}
+        # 前端最后一次载入工作区时 ModsConfig 的 mtime:外部(游戏内)改过配置后
+        # 与之不等,自动排序据此把磁盘新增并进来而不是当成前端刻意停用丢弃
+        self._ui_config_stamp: int | None = None
         self._bisect: dict[str, Any] | None = None
         self._harmony_report: dict[str, Any] | None = None
         self._harmony_rules: dict[str, list[ModRule]] = {}
@@ -270,7 +281,9 @@ class Bridge:
                 # 游戏已安装但从未启动：在标准位置初始化配置，默认带上官方本体/DLC
                 # （tier zero 规范序 ∩ Data 目录实际存在的），游戏首次启动直接读取
                 self.mods_config.parent.mkdir(parents=True, exist_ok=True)
-                quick, _broken = scan_mods(self.paths.game_dir / "Data", None, None)
+                quick, _broken = scan_mods(
+                    self.paths.game_dir / "Data" if self.paths.game_dir else None, None, None
+                )
                 write_mods_config(
                     self.mods_config, [pid for pid in CANON_TIER_ZERO_ORDER if pid in quick]
                 )
@@ -384,19 +397,35 @@ class Bridge:
 
     # ---- settings ----
 
-    def get_settings(self) -> dict[str, Any]:
+    def _read_settings(self) -> dict[str, Any]:
         try:
             payload: dict[str, Any] = json.loads(self.settings_path.read_text(encoding="utf-8"))
             return payload
         except (OSError, ValueError):
             return {}
 
+    def _settings_for_ui(self, data: dict[str, Any]) -> dict[str, Any]:
+        """UI 设置视图:叠加派生键 ``debug_unlock``(派生值不落盘)。
+
+        调试模式入口默认隐藏;只有用户手动编辑 data/settings.json 加
+        ``"debug_unlock": true``(或开发者 RIMFORGE_DEBUG=1)后才在
+        设置 → 高级 显示调试卡片。该键不接受任何 UI/API 写入。
+        """
+        data["debug_unlock"] = bool(data.get("debug_unlock")) or _debug_forced()
+        return data
+
+    def get_settings(self) -> dict[str, Any]:
+        return self._settings_for_ui(self._read_settings())
+
     def get_setting(self, key: str, default: Any = None) -> Any:
-        return self.get_settings().get(key, default)
+        return self._read_settings().get(key, default)
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        data = self.get_settings()
+        # debug_unlock 只能靠手改 settings.json:任何 UI/API 写入直接丢弃
+        data = self._read_settings()
         for key, value in (payload or {}).items():
+            if key == "debug_unlock":
+                continue
             if key == "active_instance":
                 self.active_instance_id = str(value)
             data[key] = value
@@ -408,7 +437,7 @@ class Bridge:
             from ..core.log_setup import set_debug
 
             set_debug(bool(payload["debug"]))
-        return {"ok": True, "settings": data}
+        return {"ok": True, "settings": self._settings_for_ui(data)}
 
     # 恢复默认(RimSort Reset to Defaults 语义)只重置偏好键;路径/环境/临时清单保留,
     # 否则一次误点就要重新接入游戏、重建环境。
@@ -431,7 +460,7 @@ class Bridge:
         """恢复默认偏好:删除 RESETTABLE_KEYS,结构配置(paths/active_instance/temp_ids)保留。"""
         was_debug = bool(self.get_setting("debug"))
         was_autostart = bool(self.get_setting("mcp_http_autostart"))
-        data = self.get_settings()
+        data = self._read_settings()
         for key in self.RESETTABLE_KEYS:
             data.pop(key, None)
         self.settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -443,7 +472,8 @@ class Bridge:
         if was_autostart:
             with contextlib.suppress(Exception):
                 self.mcp_stop_service()
-        return {"ok": True, "settings": data}
+        # debug_unlock 不在 RESETTABLE_KEYS:手改文件解锁的入口不随恢复默认消失
+        return {"ok": True, "settings": self._settings_for_ui(data)}
 
     # ---- debug mode（调试模式） ----
     #
@@ -498,6 +528,12 @@ class Bridge:
             self._attach_debug_logs()
         else:
             self._detach_debug_logs()
+        logger.info(
+            "调试模式%s:日志级别切为 %s,外部调试日志已%s",
+            "开启" if enabled else "关闭",
+            "DEBUG" if enabled else "INFO",
+            "挂载" if enabled else "移除",
+        )
         return {"ok": True, "mode": self.mode, "debug": enabled}
 
     def open_debug_folder(self) -> dict[str, Any]:
@@ -509,6 +545,54 @@ class Bridge:
         except OSError as exc:
             return {"ok": False, "error": {"code": "IO_ERROR", "message": str(exc)}}
         return {"ok": True, "path": str(folder)}
+
+    def open_devtools(self) -> dict[str, Any]:
+        """调试模式下打开 WebView2 DevTools(设置 → 高级 → 「打开 DevTools」)。
+
+        会话级:webview.start(debug=...) 随调试模式传入时 F12 原生可用;
+        中途开调试的话这里运行时补开 AreDevToolsEnabled,免重启。
+        非调试模式直接拒绝——DevTools 是调试内容的一部分。
+        """
+        if not self.get_setting("debug"):
+            return {
+                "ok": False,
+                "error": {"code": "FORBIDDEN", "message": "先在设置 → 高级 开启调试模式"},
+            }
+        try:
+            import webview as _webview
+            from webview.platforms import winforms
+
+            window = _webview.windows[0] if _webview.windows else None
+            view = winforms.BrowserView.instances.get(window.uid) if window else None
+            browser = getattr(view, "browser", None)
+            if view is None or browser is None or getattr(browser, "webview", None) is None:
+                return {"ok": False, "error": {"code": "NOT_FOUND", "message": "WebView2 还没就绪"}}
+            feedback: dict[str, Any] = {}
+
+            def _open() -> None:
+                # CoreWebView2 只能在 UI 线程访问(属性 getter 本身就带线程检查,
+                # 后台线程读它会 COM QueryInterface E_NOINTERFACE),整个操作
+                # 包括读属性都必须在 Invoke 的委托里完成。
+                try:
+                    core = browser.webview.CoreWebView2
+                    if core is None:
+                        feedback["error"] = {"code": "NOT_FOUND", "message": "WebView2 还没就绪"}
+                        return
+                    core.Settings.AreDevToolsEnabled = True
+                    core.Settings.AreBrowserAcceleratorKeysEnabled = True
+                    core.OpenDevToolsWindow()
+                except Exception as exc:  # UI 线程异常带回调用线程
+                    feedback["error"] = {"code": "INTERNAL", "message": f"打开 DevTools 失败: {exc}"}
+
+            # Func/Type 未被 winforms 显式导出(mypy attr-defined),但运行时确实在命名空间里
+            func_type = winforms.Type  # type: ignore[attr-defined]
+            func = winforms.Func  # type: ignore[attr-defined]
+            view.Invoke(func[func_type](_open))
+            if "error" in feedback:
+                return {"ok": False, "error": feedback["error"]}
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": {"code": "INTERNAL", "message": f"打开 DevTools 失败: {exc}"}}
 
     # ---- user rules ----
 
@@ -536,6 +620,10 @@ class Bridge:
             if pid in self._harmony_rules:
                 lists.append(self._harmony_rules[pid])
             rules[pid] = merge_rules(pid, lists)
+        logger.debug(
+            "规则合并:%d 个模组(About %d 条 / 用户规则 %d 个来源 / Harmony 动态 %d 个来源)",
+            len(rules), len(mods), len(user), len(self._harmony_rules),
+        )
         return rules
 
     def get_user_rules(self) -> dict[str, Any]:
@@ -662,6 +750,15 @@ class Bridge:
             "broken": len(self.broken_mods),
         }
 
+    def _config_stamp(self) -> int | None:
+        """ModsConfig 当前 mtime;文件不存在返回 None。"""
+        if self.mods_config is None:
+            return None
+        try:
+            return int(self.mods_config.stat().st_mtime_ns)
+        except OSError:
+            return None
+
     def _note_config_write(self) -> None:
         """自写 ModsConfig.xml 后同步 watch 基线,避免 watch_state 把自己误报成外部变化。"""
         with contextlib.suppress(OSError):
@@ -673,10 +770,12 @@ class Bridge:
             return {"changes": []}
         targets = {
             "mods_config": self.mods_config,
-            "saves": self.paths.saves_dir,
             "mods": self.paths.mods_dir,
             "workshop": self.paths.workshop_dir,
         }
+        # 存档目录不监视:游玩中游戏写存档(自动存档/手动保存)是常态,切回窗口
+        # 就弹「存档目录有变化」纯属噪声;存档读取(list_saves/save_details)本就
+        # 实时扫描,没有需要重载的基线——RimSort/RimPy 也都不监视存档
         current: dict[str, int] = {}
         for key, path in targets.items():
             if path is None:
@@ -725,9 +824,8 @@ class Bridge:
         self.paths = paths
         self.mode = "real"
         self.mods_config = paths.config_path
-        if not self.mods_config.exists():
-            self.mods_config.parent.mkdir(parents=True, exist_ok=True)
-            write_mods_config(self.mods_config, [], version="")
+        # 接入的配置缺失/空白时补官方默认启用(不影响已有内容)
+        self._seed_tier_zero_if_fresh(str(self.mods_config))
         self.order_store = LoadOrderStore(self.mods_config)
         # 路径变了,watch 基线一并作废(同 switch_instance)
         self._watch_state = {}
@@ -837,6 +935,10 @@ class Bridge:
             }
         broken_count = self._scan_mods_only()
         self._load_active_from_config()
+        logger.info(
+            "重扫完成:%d 个模组(损坏 %d),启用清单 %d 项,游戏版本 %s",
+            len(self.mods), broken_count, len(self.active_ids), self.game_version or "未知",
+        )
         return {
             "ok": True,
             "mods": len(self.mods),
@@ -852,6 +954,7 @@ class Bridge:
             self.paths.game_dir / "Data" if self.paths.game_dir else None,
             self.paths.mods_dir,
             self.paths.workshop_dir,
+            game_version=self.game_version,
         )
         with self.lock:
             self.mods.clear()
@@ -876,6 +979,77 @@ class Bridge:
             resolved.append(pid if pid else entry)
         with self.lock:
             self._set_active(resolved)
+        self._ensure_officials_enabled()
+
+    def _ensure_officials_enabled(self) -> list[str]:
+        """官方本体/DLC 缺席启用清单时补回最前(tier zero 语义),其他模组不动。
+
+        玩家拥有的 DLC 游戏启动总会带回启用状态,ModsConfig 里缺席只是过渡态;
+        这里补齐并写回,让 RimForge 与游戏所见一致。原版模组列表里官方内容本来
+        就不可停用。空启用清单不补(调试环境/刻意清空的空状态);Harmony 等第三方
+        前置不在此列——那是模组,用户可以有意停用。
+        """
+        with self.lock:
+            if not self.active_ids:
+                return []
+            known = self.mods
+            optout = set(self._officials_optout())
+            missing = [
+                pid
+                for pid in CANON_TIER_ZERO_ORDER
+                if pid.startswith("ludeon.")
+                and pid in known
+                and pid not in self.active_ids
+                and pid not in optout
+            ]
+            if not missing:
+                return []
+            self._set_active([*missing, *self.active_ids])
+        # 用户重新启用的豁免项(如经差异面板回车启用)自动移出豁免表
+        stale = [pid for pid in optout if pid in self.active_ids]
+        if stale:
+            self._set_officials_optout([pid for pid in optout if pid not in stale])
+        try:
+            if self.order_store is not None:
+                self.order_store.write(self.active_ids)
+            self._note_config_write()
+        except Exception:
+            logger.debug("官方模组回填写盘失败", exc_info=True)
+        return missing
+
+    # ---- 官方 DLC 豁免表(用户可以只玩 本体+任意 DLC 子集) ----
+
+    def _officials_optout_key(self) -> str:
+        """豁免按环境(ModConfig 路径)隔离:同一台机器不同环境可有不同 DLC 组合。"""
+        return os.path.normcase(str(Path(self.mods_config).resolve()))
+
+    def _officials_optout(self) -> list[str]:
+        data = self.get_setting("officials_optout")
+        if not isinstance(data, dict):
+            return []
+        value = data.get(self._officials_optout_key())
+        return [str(pid) for pid in value] if isinstance(value, list) else []
+
+    def _set_officials_optout(self, pids: list[str]) -> None:
+        data = self.get_setting("officials_optout")
+        data = dict(data) if isinstance(data, dict) else {}
+        key = self._officials_optout_key()
+        if pids:
+            data[key] = sorted(set(pids))
+        else:
+            data.pop(key, None)
+        self.save_settings({"officials_optout": data})
+
+    def _record_officials_optout(self) -> None:
+        """用户保存动作后同步豁免表:保存清单里缺的已安装官方模组 = 有意停用;
+        重新启用的自动移出豁免。只在真正的用户保存(排序/导入/计划/恢复)时调用。"""
+        known = self.mods
+        missing = [
+            pid
+            for pid in CANON_TIER_ZERO_ORDER
+            if pid.startswith("ludeon.") and pid in known and pid not in self.active_ids
+        ]
+        self._set_officials_optout(missing)
 
     def _game_process_running(self) -> bool:
         """Windows tasklist 检测 RimWorld 进程(非 Windows / 未配置路径恒 False)。"""
@@ -1130,6 +1304,11 @@ class Bridge:
     def get_workspace(self) -> dict[str, Any]:
         from ..core.tokens import to_token
 
+        # 前端此刻看到的就是磁盘这份配置:记下 mtime 当作"前端载入基线",
+        # 之后 ModsConfig 被外部改动,自动排序据此识别外部新增
+        self._ui_config_stamp = self._config_stamp()
+        logger.debug("ModsConfig 载入基线 mtime_ns=%s(外部改动据此在自动排序时并入)", self._ui_config_stamp)
+
         acf = (
             _parse_workshop_acf(self.paths.workshop_dir)
             if self.paths is not None and self.paths.workshop_dir is not None
@@ -1357,12 +1536,60 @@ class Bridge:
             return [str(item).strip() for item in raw if str(item).strip()]
         return [item.strip() for item in str(raw).split(",") if item.strip()]
 
-    def auto_sort(self) -> dict[str, Any]:
+    def auto_sort(self, current_ids: list[str] | None = None) -> dict[str, Any]:
+        """按规则排序;current_ids 传前端实时启用清单(拖动/启用还没落盘,前端是真相源)。
+
+        不传(旧调用方/MCP)则退回磁盘配置里的 active_ids。只接受已扫描的 pid,
+        防跨进程脏数据混进排序。
+        """
         with self.lock:
-            active_mods = {pid: self.domain_mods[pid] for pid in self.active_ids if pid in self.domain_mods}
+            wanted = (
+                [pid for pid in current_ids if pid in self.domain_mods]
+                if current_ids
+                else list(self.active_ids)
+            )
+            # 外部修改合并:ModsConfig 在前端上次载入后被人改过(游戏内启用依赖后保存),
+            # 磁盘上启用的、前端清单里没有的 pid 是外部新增,并入排序而不是丢弃;
+            # 配置没被外部动过 → 前端刻意停用的,按前端真相源保持丢弃
+            external_merged: list[str] = []
+            if (
+                current_ids is not None
+                and self._ui_config_stamp is not None
+                and self._ui_config_stamp != self._config_stamp()
+            ):
+                try:
+                    disk_ids = read_mods_config(self.mods_config).active_ids
+                except Exception:
+                    disk_ids = []
+                external_merged = [
+                    pid for pid in disk_ids if pid not in wanted and pid in self.domain_mods
+                ]
+                if external_merged:
+                    wanted = [*wanted, *external_merged]
+                    logger.warning(
+                        "自动排序:ModsConfig 被外部修改过,并入外部启用的 %d 个模组: %s",
+                        len(external_merged), external_merged,
+                    )
+                else:
+                    logger.debug("自动排序:ModsConfig 被外部改过但磁盘无前端缺失项,不并入")
+            elif current_ids is not None:
+                logger.debug("自动排序:ModsConfig 基线未变或未记录,按前端清单排序(磁盘不并入)")
+            active_mods = {pid: self.domain_mods[pid] for pid in wanted}
             rules = self._merged_rules(active_mods)
             chains = self.interlocks.chains()
         strategy = str(self.get_setting("sort_strategy", "weighted-topological"))
+        if current_ids is not None:
+            logger.info(
+                "自动排序开始:前端实时清单 %d 项(磁盘配置 %d 项,含未落盘改动),策略 %s",
+                len(wanted), len(self.active_ids), strategy,
+            )
+            if len(wanted) != len(current_ids):
+                logger.warning(
+                    "自动排序:前端清单 %d 项里 %d 个 pid 未扫描到,已被忽略",
+                    len(current_ids), len(current_ids) - len(wanted),
+                )
+        else:
+            logger.info("自动排序开始:磁盘配置 %d 项,策略 %s", len(wanted), strategy)
         result = sort_mods(
             active_mods,
             rules,
@@ -1371,14 +1598,105 @@ class Bridge:
             interlocks=chains,
         )
         payload = build_issues_payload(result)
-        payload["before"] = list(self.active_ids)
+        payload["before"] = wanted
+        payload["external_merged"] = external_merged
         # 语言包贴边 (RimCrow language_packs_follow_targets 语义,设置默认关)
         if self.get_setting("language_packs_follow_targets"):
             order, moved = self._tighten_with_language_packs(result.sorted_ids)
             if moved:
                 payload["sorted_ids"] = order
                 payload["language_packs_moved"] = moved
+        logger.info(
+            "自动排序完成:%d 项,破环 %d 次,顺序%s%s",
+            len(payload["sorted_ids"]),
+            len(payload.get("warnings", [])),
+            "有变化" if payload["sorted_ids"] != list(wanted) else "未变化",
+            f",语言包贴边 {len(payload.get('language_packs_moved', []))} 个"
+            if payload.get("language_packs_moved")
+            else "",
+        )
+        logger.debug("自动排序前序: %s", wanted)
+        logger.debug("自动排序后序: %s", payload["sorted_ids"])
         return payload
+
+    def check_missing_dependencies(self, current_ids: list[str] | None = None) -> dict[str, Any]:
+        """自动排序前的补货检查(RimSort Dependency Manager 语义):启用区声明了
+        硬依赖,但依赖未启用/未安装的清单。
+
+        current_ids 传前端实时启用清单——弹窗补过的货只在前端,没落盘,不传的话
+        同一批依赖会被反复报"未启用"。不传(旧调用方)退回磁盘配置状态。
+        只看 About.xml 的 ``modDependencies``——loadAfter 是软提示,缺了不拦路。
+        未启用项给出传递闭包(依赖自己还依赖的也列出来),勾一个 = 补一串;
+        未安装项附声明里的工坊链接,方便手动补货。两者都空时前端静默跳过。
+        """
+        with self.lock:
+            live = current_ids if current_ids else self.active_ids
+            active = set(live)
+            pool = self.domain_mods
+            logger.info(
+                "排序前补货检查:清单来源=%s,启用 %d 项",
+                "前端实时" if current_ids is not None else "磁盘配置",
+                len(active),
+            )
+            # 闭包:从启用区沿硬依赖走;池里没有元数据的(未安装)无信息可展开,止步
+            missing: set[str] = set()
+            queue = [pid for pid in live if pid in pool]
+            while queue:
+                mod = pool[queue.pop()]
+                for dep in mod.dependencies:
+                    if dep in active or dep in missing:
+                        continue
+                    missing.add(dep)
+                    if dep in pool:
+                        queue.append(dep)
+            if not missing:
+                logger.info("排序前补货检查结果:硬依赖齐全,无需补货")
+                return {"ok": True, "inactive": [], "uninstalled": []}
+            # 反查:闭包成员(已启用 + 待补)里谁声明了它,弹窗解释"为什么列这一项"
+            referencers = active | {pid for pid in missing if pid in pool}
+            required_by: dict[str, set[str]] = {}
+            for ref in referencers:
+                for dep in pool[ref].dependencies:
+                    if dep in missing:
+                        required_by.setdefault(dep, set()).add(ref)
+            inactive_rows: list[dict[str, Any]] = []
+            uninstalled_rows: list[dict[str, Any]] = []
+            for pid in sorted(missing):
+                refs = sorted(required_by.get(pid, ()))
+                if pid in pool:
+                    inactive_rows.append(
+                        {
+                            "package_id": pid,
+                            "name": pool[pid].name,
+                            "source": pool[pid].source.value,
+                            "required_by": refs,
+                        }
+                    )
+                else:
+                    # 未安装:名字与链接取声明方写的 displayName/steamWorkshopUrl
+                    detail: dict[str, str] = {}
+                    for ref in refs:
+                        detail = pool[ref].dependency_details.get(pid, {})
+                        if detail:
+                            break
+                    uninstalled_rows.append(
+                        {
+                            "package_id": pid,
+                            "name": detail.get("name") or pid,
+                            "url": detail.get("url", ""),
+                            "required_by": refs,
+                        }
+                    )
+            logger.info(
+                "排序前补货检查结果:缺依赖 未启用 %d 个 / 未安装 %d 个",
+                len(inactive_rows), len(uninstalled_rows),
+            )
+            logger.debug(
+                "补货检查明细:未启用=%s 未安装=%s",
+                [row["package_id"] for row in inactive_rows],
+                [row["package_id"] for row in uninstalled_rows],
+            )
+            return {"ok": True, "inactive": inactive_rows, "uninstalled": uninstalled_rows}
 
     def _language_pack_raw_mods(self) -> dict[str, dict[str, Any]]:
         with self.lock:
@@ -1405,20 +1723,41 @@ class Bridge:
         snapshot = self.snapshots.create(self.mods_config, reason="apply_sort", source="ui")
         self.order_store.write(sorted_ids)
         self._note_config_write()
+        # 刚写盘的是自己,不是外部改动:同步前端基线,下次自动排序不做误并入检查
+        self._ui_config_stamp = self._config_stamp()
         with self.lock:
             self._write_generation += 1
             self._set_active(sorted_ids)
+        self._record_officials_optout()
+        logger.info(
+            "保存启用清单:%d 项写入 ModsConfig,快照 %s,后端启用清单已同步",
+            len(sorted_ids), snapshot.snapshot_id,
+        )
+        logger.debug("保存后启用清单: %s", sorted_ids)
         return {"ok": True, "snapshot_id": snapshot.snapshot_id}
 
-    def get_issues(self) -> list[dict[str, Any]]:
+    def get_issues(self, current_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        """诊断;current_ids 传前端实时清单(拖动/补货启用还没落盘,前端是真相源)。
+
+        不传则诊断磁盘配置——但用户屏幕上是前端实时清单,两份清单不一致时,
+        诊断报的就是幻影错误(拖出 Harmony 却全员报"缺少前置 Harmony"那类)。
+        """
         with self.lock:
+            live = current_ids if current_ids else self.active_ids
             rules = self._merged_rules()
             # 无版本警告库(ModIdsToFix 语义):命中包不再报 version_unsupported
             try:
                 version_ignore = frozenset(self.external_dbs.get("no_version_warning").load())
             except RimForgeError:
                 version_ignore = frozenset()
-            issues = diagnose_load_order(self.active_ids, self.domain_mods, rules, self.game_version, version_ignore)
+            issues = diagnose_load_order(live, self.domain_mods, rules, self.game_version, version_ignore)
+        logger.info(
+            "诊断完成:清单来源=%s,%d 项,错误 %d / 警告 %d",
+            "前端实时" if current_ids is not None else "磁盘配置",
+            len(live),
+            sum(1 for issue in issues if issue.severity == "error"),
+            sum(1 for issue in issues if issue.severity == "warning"),
+        )
         return [issue.model_dump(mode="json") for issue in issues]
 
     # ---- deeplink (rimforge:// 协作,SJMCL 语义) ----
@@ -1744,6 +2083,7 @@ class Bridge:
         self._note_config_write()
         parsed = read_mods_config(self.mods_config)
         self._set_active(parsed.active_ids)
+        self._record_officials_optout()
         return {"ok": True, "safety_snapshot_id": safety.snapshot_id, "active_ids": list(self.active_ids)}
 
     # ---- AI draft plans (docs/mcp-sort-transfer.md §7.6; UI-only actions) ----
@@ -1818,6 +2158,7 @@ class Bridge:
             # 内存态同步:UI 各处(activeMods/徽标)立即反映新顺序
             parsed = read_mods_config(self.mods_config)
             self._set_active(parsed.active_ids)
+            self._record_officials_optout()
         except Exception:
             # nothing was applied; give the draft back so the user can retry
             self.plans.restore(consumed)
@@ -2005,6 +2346,29 @@ class Bridge:
             known, _broken = scan_mods(self.paths.game_dir / "Data", None, None)
         return [pid for pid in CANON_TIER_ZERO_ORDER if pid in known]
 
+    def _seed_tier_zero_if_fresh(self, config_path: str) -> None:
+        """环境接入时给「空白配置」补官方默认启用（tier zero ∩ 已安装）。
+
+        只在两种情况下写入：文件不存在，或存在但启用清单为空——空清单里没有任何
+        「其他模组」可被影响；已有内容的配置一律不碰（不影响用户自己的排序）。
+        调试环境（data/ModsConfig.xml）是刻意的空状态，永不播种。
+        """
+        try:
+            path = Path(config_path)
+            if path.resolve() == (self.root / "data" / "ModsConfig.xml").resolve():
+                return  # 调试环境：空状态是功能，不是缺失
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_mods_config(path, self._default_active_ids())
+                logger.info("新配置已带官方默认启用: %s", path)
+                return
+            parsed = read_mods_config(path)
+            if not parsed.active_ids:
+                write_mods_config(path, self._default_active_ids())
+                logger.info("空白配置已补官方默认启用: %s", path)
+        except Exception:
+            logger.debug("tier zero 播种跳过: %s", config_path, exc_info=True)
+
     def list_instances(self) -> dict[str, Any]:
         return {
             "items": [instance.to_public() for instance in self.instances.list()],
@@ -2017,11 +2381,9 @@ class Bridge:
             # 未填写路径：在 RimForge 数据目录生成一份独立的配置（便携语义），
             # 默认启用 tier zero 规范序里实际已安装的（Prepatcher/Harmony/官方本体/DLC）
             slug = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name.strip())[:40] or "env"
-            default_path = self.root / "data" / "profiles" / slug / "ModsConfig.xml"
-            if not default_path.exists():
-                default_path.parent.mkdir(parents=True, exist_ok=True)
-                write_mods_config(default_path, self._default_active_ids())
-            clean_path = str(default_path)
+            clean_path = str(self.root / "data" / "profiles" / slug / "ModsConfig.xml")
+        # 缺失/空白的配置补官方默认启用;已有内容的配置不碰
+        self._seed_tier_zero_if_fresh(clean_path)
         try:
             instance = self.instances.add(name, clean_path)
         except ValueError as exc:
@@ -2038,13 +2400,10 @@ class Bridge:
         if instance is None:
             return {"ok": False, "error": {"code": "NOT_FOUND", "message": "环境不存在"}}
         config = Path(instance.config_path)
-        # 调试环境的 xml 在安装目录 data/ 下，始终确保存在；新建文件同样带官方默认启用
+        # 缺失/空白的配置补官方默认启用(tier zero);调试环境刻意为空,helper 会跳过
+        self._seed_tier_zero_if_fresh(str(config))
         if not config.exists():
-            try:
-                config.parent.mkdir(parents=True, exist_ok=True)
-                write_mods_config(config, self._default_active_ids())
-            except OSError:
-                return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"ModsConfig.xml 不存在: {instance.config_path}"}}
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": f"ModsConfig.xml 不存在: {instance.config_path}"}}
         self.mods_config = config
         self.order_store = LoadOrderStore(config)
         # 新环境是不同的文件:重置 watch 基线,否则下次轮询把旧基线当"外部变化"误报
@@ -3067,6 +3426,26 @@ class Bridge:
                 "error": {"code": "NOT_FOUND", "message": f"清单中没有可识别的模组{detail}"},
             }
         payload: dict[str, Any] = {"ok": True, "resolved": resolved, "unknown": unknown}
+        # 干跑附带与当前启用清单的差异(纯对比,不落盘):旧文件想启用谁/停用谁/
+        # 共同模组的顺序变化。"未知时代排"的场景就在这里直接看答案。
+        current = list(self.active_ids or [])
+        resolved_set = set(resolved)
+        current_set = set(current)
+        common_new = [pid for pid in resolved if pid in current_set]
+        common_current = [pid for pid in current if pid in resolved_set]
+        cur_pos = {pid: index for index, pid in enumerate(common_current)}
+        moved = [
+            {"package_id": pid, "from": cur_pos[pid] + 1, "to": index + 1}
+            for index, pid in enumerate(common_new)
+            if cur_pos[pid] != index
+        ]
+        payload["diff"] = {
+            "added": [pid for pid in resolved if pid not in current_set],
+            "removed": [pid for pid in current if pid not in resolved_set],
+            "moved_count": len(moved),
+            "unchanged_count": len(common_new) - len(moved),
+            "moved": moved[:100],
+        }
         if apply:
             if self.order_store is None or self.snapshots is None:
                 return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
@@ -3078,6 +3457,7 @@ class Bridge:
             with self.lock:
                 self._write_generation += 1
                 self._set_active(resolved)
+            self._record_officials_optout()
             payload["applied"] = len(resolved)
             payload["snapshot_id"] = snapshot.snapshot_id
         return payload
