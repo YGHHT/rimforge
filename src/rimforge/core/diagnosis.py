@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 from .models import EffectiveRules, Issue, IssueSeverity, Mod, RuleType
+
+logger = logging.getLogger(__name__)
 
 
 def _issue(
@@ -15,6 +18,7 @@ def _issue(
     message: str,
     evidence: str = "",
     suggested_actions: list[str] | None = None,
+    soft: bool = False,
 ) -> Issue:
     return Issue(
         id=issue_id,
@@ -24,6 +28,7 @@ def _issue(
         message=message,
         evidence=evidence,
         suggested_actions=suggested_actions or [],
+        soft=soft,
     )
 
 
@@ -194,8 +199,11 @@ def check_version_support(
     game_mm = _major_minor(game_version)
     if game_mm is None:
         return []
-    issues: list[Issue] = []
+    # Waylith(1.7+)官方对 1.6 模组有向后兼容:声明过 ≥1.6 的不匹配算软警告
+    # (RimSort #2615 语义——仍是 warning,前端按低强度渲染)
+    waylith = game_mm >= (1, 7)
     seen: set[str] = set()
+    unsupported: list[tuple[str, str, str, bool]] = []  # (packageId, 显示名, 声明版本串, soft)
     for package_id in active_ids:
         mod = mods.get(package_id.lower())
         if mod is None or not mod.supported_versions:
@@ -213,17 +221,41 @@ def check_version_support(
             continue
         seen.add(package_id)
         claimed = "/".join(dict.fromkeys(mod.supported_versions))
-        issues.append(
+        soft = waylith and any(mm >= (1, 6) for mm in supported)
+        unsupported.append((package_id, _label(mods, package_id), claimed, soft))
+    if not unsupported:
+        return []
+    soft_count = sum(1 for *_, soft in unsupported if soft)
+    logger.debug("版本警告 %d 条,其中软警告 %d 条(游戏版本 %s)", len(unsupported), soft_count, game_version)
+    _SOFT_HINT = "（软警告：Waylith 1.7 向后兼容 1.6 模组）"
+    if len(unsupported) == 1:
+        package_id, label, claimed, soft = unsupported[0]
+        return [
             _issue(
                 f"version:{package_id.lower()}",
                 IssueSeverity.WARNING,
                 "version_unsupported",
                 [package_id],
-                f"「{_label(mods, package_id)}」声明的支持版本为 {claimed}，不包含当前游戏版本 {game_version}",
+                f"「{label}」声明的支持版本为 {claimed}，不包含当前游戏版本 {game_version}{_SOFT_HINT if soft else ''}",
                 suggested_actions=["检查该模组是否有适配新版本的更新", "确认游戏版本与模组声明版本是否匹配"],
+                soft=soft,
             )
+        ]
+    # 同一条模板的版本警告并成一张卡:问题清单不再被十几条"声明版本为…"刷屏,
+    # 每个模组仍在 mods 清单里,可逐个点击定位;全部软警告时整卡降级展示
+    all_soft = soft_count == len(unsupported)
+    return [
+        _issue(
+            "version-unsupported",
+            IssueSeverity.WARNING,
+            "version_unsupported",
+            [pid for pid, _, _, _ in unsupported],
+            f"{len(unsupported)} 个模组声明的支持版本不包含当前游戏版本 {game_version}{_SOFT_HINT if all_soft else ''}",
+            evidence="\n".join(f"{label}: {claimed}" for _, label, claimed, _ in unsupported),
+            suggested_actions=["检查这些模组是否有适配新版本的更新", "确认游戏版本与模组声明版本是否匹配"],
+            soft=all_soft,
         )
-    return issues
+    ]
 
 
 def diagnose_load_order(
@@ -234,6 +266,10 @@ def diagnose_load_order(
     version_ignore_ids: frozenset[str] | set[str] = frozenset(),
 ) -> list[Issue]:
     """Run every diagnostic and merge results, deduplicated and sorted."""
+    logger.debug(
+        "诊断:清单 %d 项,规则 %d 个来源,游戏版本 %s,免版本警告 %d 个",
+        len(ordered_ids), len(rules), game_version or "未知", len(version_ignore_ids),
+    )
     issues: list[Issue] = []
     issues.extend(check_rule_violations(ordered_ids, rules, mods))
     issues.extend(check_missing_dependencies(ordered_ids, mods))
@@ -242,4 +278,8 @@ def diagnose_load_order(
     issues.extend(check_version_support(ordered_ids, mods, game_version, version_ignore_ids))
     unique: dict[str, Issue] = {issue.id: issue for issue in issues}
     severity_rank = {IssueSeverity.ERROR: 0, IssueSeverity.WARNING: 1, IssueSeverity.INFO: 2}
-    return sorted(unique.values(), key=lambda issue: (severity_rank[issue.severity], issue.id))
+    # 明细逐条落 DEBUG:幻影错误(清单来源不对)靠这条对现场
+    merged = sorted(unique.values(), key=lambda issue: (severity_rank[issue.severity], issue.id))
+    for issue in merged:
+        logger.debug("诊断:%s[%s] %s", issue.type, issue.severity.value, issue.id)
+    return merged

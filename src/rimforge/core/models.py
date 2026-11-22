@@ -135,6 +135,9 @@ class Issue(BaseModel):
     message: str
     evidence: str = ""
     suggested_actions: list[str] = Field(default_factory=list)
+    # 软警告:仍是 warning,但前端按低强度渲染——Waylith(1.7+)官方对 1.6 模组
+    # 有向后兼容,声明过 ≥1.6 的版本不匹配属于「大概率没事」(RimSort #2615 语义)
+    soft: bool = False
 
 
 class PlanAction(BaseModel):
