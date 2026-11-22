@@ -28,3 +28,6 @@ dist-nuitka/
 # 测试套件仅保留在本地,不上传版本库
 tests/
 coverage/
+
+# PyInstaller 产物(每次打包重新生成)
+RimForge.spec
