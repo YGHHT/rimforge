@@ -1,3 +1,3 @@
 """RimForge: RimWorld mod manager with a first-class MCP tool layer."""
 
-__version__ = "0.6.0"
+__version__ = "0.9.2"
