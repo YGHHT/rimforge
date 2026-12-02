@@ -10,16 +10,16 @@
     <div v-if="active === 'local'" class="flex-1 overflow-y-auto p-4">
       <div class="mx-auto w-full max-w-3xl">
         <div class="mb-2 flex items-center gap-2">
-          <span class="text-xs font-bold">本地版本一致性</span>
-          <span class="text-[0.65rem] text-text-subtle">About.xml 版本 vs 模组目录名</span>
-          <button class="ml-auto flex items-center gap-1 rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="check"><AppIcon name="zap" :size="12" />立即检查</button>
+          <span class="text-xs font-bold">{{ t('本地版本一致性') }}</span>
+          <span class="text-[0.65rem] text-text-subtle">{{ t('About.xml 版本 vs 模组目录名') }}</span>
+          <button class="ml-auto flex items-center gap-1 rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" @click="check"><AppIcon name="zap" :size="12" />{{ t('立即检查') }}</button>
         </div>
-        <div v-if="report" class="mb-2 text-[0.65rem] text-text-subtle">共 {{ report.items.length }} 项，不一致 {{ report.mismatch_count }} 项</div>
+        <div v-if="report" class="mb-2 text-[0.65rem] text-text-subtle">{{ t('共') }} {{ report.items.length }} {{ t('项，不一致') }} {{ report.mismatch_count }} {{ t('项') }}</div>
         <div class="divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
           <div v-for="item in report?.items || []" :key="item.package_id" class="flex items-center gap-2 px-3 py-2 text-[0.7rem]">
             <span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
             <span class="font-mono text-text-subtle">About: {{ item.version || '—' }}</span>
-            <span class="font-mono text-text-subtle">目录: {{ item.folder_version || '—' }}</span>
+            <span class="font-mono text-text-subtle">{{ t('目录:') }} {{ item.folder_version || '—' }}</span>
             <span
               class="rounded px-1.5 py-0.5 text-[0.6rem] font-bold"
               :class="item.status === 'mismatch' ? 'bg-accent-warn/20 text-accent-warn' : item.status === 'match' ? 'bg-accent-success/20 text-accent-success' : 'bg-bg-active text-text-subtle'"
@@ -28,7 +28,7 @@
             </span>
           </div>
         </div>
-        <p v-if="!report" class="mt-4 text-center text-[0.7rem] text-text-subtle">点击「立即检查」比对本地版本信息</p>
+        <p v-if="!report" class="mt-4 text-center text-[0.7rem] text-text-subtle">{{ t('点击「立即检查」比对本地版本信息') }}</p>
       </div>
     </div>
 
@@ -36,23 +36,23 @@
     <div v-else-if="active === 'workshop'" class="flex-1 overflow-y-auto p-4">
       <div class="mx-auto w-full max-w-3xl">
         <div class="mb-2 flex items-center gap-2">
-          <span class="text-xs font-bold">Steam 创意工坊更新</span>
-          <span class="text-[0.65rem] text-text-subtle">匿名 Web API · 无需 API key · 依据 appworkshop_294100.acf 对比</span>
+          <span class="text-xs font-bold">{{ t('Steam 创意工坊更新') }}</span>
+          <span class="text-[0.65rem] text-text-subtle">{{ t('匿名 Web API · 无需 API key · 依据 appworkshop_294100.acf 对比') }}</span>
           <button class="ml-auto flex items-center gap-1 rounded bg-bg-active px-3 py-1 text-[0.7rem] font-bold hover:opacity-80" :disabled="checking" @click="checkWorkshop">
-            <AppIcon name="zap" :size="12" />{{ checking ? '检测中…' : '检查工坊更新' }}
+            <AppIcon name="zap" :size="12" />{{ checking ? t('检测中…') : t('检查工坊更新') }}
           </button>
         </div>
         <div v-if="workshopError" class="mb-2 rounded border border-amber-500/40 bg-accent-warn/10 p-2 text-[0.7rem] text-accent-warn">{{ workshopError }}</div>
-        <div v-if="workshopResult" class="mb-2 text-[0.65rem] text-text-subtle">共检测 {{ workshopResult.checked }} 项，有更新 {{ workshopResult.update_count }} 项</div>
+        <div v-if="workshopResult" class="mb-2 text-[0.65rem] text-text-subtle">{{ t('共检测') }} {{ workshopResult.checked }} {{ t('项，有更新') }} {{ workshopResult.update_count }} {{ t('项') }}</div>
         <div class="divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
           <div v-for="item in workshopResult?.updates || []" :key="item.workshop_id" class="flex items-center gap-2 px-3 py-2 text-[0.7rem]">
             <span class="min-w-0 flex-1 truncate">{{ item.title }}</span>
-            <span class="text-text-subtle">本地 {{ formatStamp(item.local_timeupdated) }}</span>
+            <span class="text-text-subtle">{{ t('本地') }} {{ formatStamp(item.local_timeupdated) }}</span>
             <span class="text-accent-warn">→ {{ formatStamp(item.remote_time_updated) }}</span>
-            <button class="flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" title="在 Steam 打开工坊页面" @click="modStore.openExternal(item.url)"><AppIcon name="external-link" :size="11" />工坊页</button>
+            <button class="flex items-center gap-1 rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] hover:bg-bg-hover" :title="t('在 Steam 打开工坊页面')" @click="modStore.openExternal(item.url)"><AppIcon name="external-link" :size="11" />{{ t('工坊页') }}</button>
           </div>
         </div>
-        <p v-if="workshopResult && !workshopResult.updates.length" class="mt-3 text-center text-[0.7rem] text-text-subtle">全部已订阅项均为最新。</p>
+        <p v-if="workshopResult && !workshopResult.updates.length" class="mt-3 text-center text-[0.7rem] text-text-subtle">{{ t('全部已订阅项均为最新。') }}</p>
       </div>
     </div>
 
@@ -61,11 +61,11 @@
       <div class="mx-auto w-full max-w-2xl divide-y divide-border-base rounded-md border border-border-base bg-bg-muted">
         <div class="flex items-center gap-2 px-3 py-2.5">
           <div class="min-w-0 flex-1">
-            <p class="truncate text-xs font-bold text-text-main">社区规则库</p>
+            <p class="truncate text-xs font-bold text-text-main">{{ t('社区规则库') }}</p>
             <p class="truncate text-[0.6rem] text-text-subtle">{{ rulesDbText }}</p>
           </div>
-          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] font-bold hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('sorting', { sidebarTab: 'rules' })"><AppIcon name="chevron-right" :size="11" />去排序页规则页签</button>
-          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('settings', { tab: 'databases' })"><AppIcon name="chevron-right" :size="11" />去设置页配置</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-muted px-2.5 py-1 text-[0.65rem] font-bold hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('sorting', { sidebarTab: 'rules' })"><AppIcon name="chevron-right" :size="11" />{{ t('去排序页规则页签') }}</button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('settings', { tab: 'databases' })"><AppIcon name="chevron-right" :size="11" />{{ t('去设置页配置') }}</button>
         </div>
         <div v-for="row in dbRows" :key="row.name" class="flex items-center gap-2 px-3 py-2.5">
           <div class="min-w-0 flex-1">
@@ -83,8 +83,8 @@
             class="shrink-0 rounded bg-bg-active px-2.5 py-1 text-[0.65rem] font-bold hover:opacity-80"
             :disabled="utiLoading"
             @click="loadUti"
-          ><span class="flex items-center gap-1"><AppIcon name="refresh" :size="11" />{{ utiLoading ? '加载中…' : '重试' }}</span></button>
-          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('settings', { tab: 'databases' })"><AppIcon name="chevron-right" :size="11" />去设置页配置</button>
+          ><span class="flex items-center gap-1"><AppIcon name="refresh" :size="11" />{{ utiLoading ? t('加载中…') : t('重试') }}</span></button>
+          <button type="button" class="flex shrink-0 items-center gap-1 rounded bg-bg-inset px-2.5 py-1 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="ui.navigate('settings', { tab: 'databases' })"><AppIcon name="chevron-right" :size="11" />{{ t('去设置页配置') }}</button>
         </div>
       </div>
     </div>
@@ -92,20 +92,23 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { inject, computed, ref } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
 import { call } from '../lib/bridge'
 import TabButton from '../components/TabButton.vue'
 import AppIcon from '../components/AppIcon.vue'
 
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
+
 const modStore = useModStore()
 const ui = useUiStore()
 
 const tabs = [
-  { id: 'local', label: '本地版本' },
-  { id: 'workshop', label: '工坊更新' },
-  { id: 'db', label: '数据库' },
+  { id: 'local', label: t('本地版本') },
+  { id: 'workshop', label: t('工坊更新') },
+  { id: 'db', label: t('数据库') },
 ]
 const active = ref('local')
 const report = ref(null)
@@ -126,18 +129,18 @@ async function checkWorkshop() {
   const res = await modStore.workshopUpdateCheck()
   checking.value = false
   if (res?.ok) workshopResult.value = res
-  else workshopError.value = res?.error?.message || '检测失败'
+  else workshopError.value = res?.error?.message || t('检测失败')
 }
 
 const STATUS_LABELS = {
-  match: '一致',
-  mismatch: '不一致',
-  reported_only: '仅版本号',
-  unknown: '无法比对',
+  match: t('一致'),
+  mismatch: t('不一致'),
+  reported_only: t('仅版本号'),
+  unknown: t('无法比对'),
 }
 
 function statusLabel(status) {
-  return STATUS_LABELS[status] || '无法比对'
+  return STATUS_LABELS[status] || t('无法比对')
 }
 
 function formatStamp(seconds) {
@@ -153,10 +156,10 @@ const dbStatus = ref({})
 const utiError = ref('')
 
 const DB_LABELS = {
-  workshop_db: '工坊数据库(Steam Workshop DB)',
-  use_this_instead: '替代推荐(Use This Instead)',
-  no_version_warning: '无版本警告(No Version Warning)',
-  rimworld_versions: 'RimWorld 版本库(RimWorld Versions)',
+  workshop_db: t('工坊数据库(Steam Workshop DB)'),
+  use_this_instead: t('替代推荐(Use This Instead)'),
+  no_version_warning: t('无版本警告(No Version Warning)'),
+  rimworld_versions: t('RimWorld 版本库(RimWorld Versions)'),
 }
 
 const dbRows = computed(() => {
@@ -166,13 +169,13 @@ const dbRows = computed(() => {
     const entry = status[name] || {}
     const mode = modes[name] || 'url'
     const installed = !!entry.installed
-    let state = '未加载'
+    let state = t('未加载')
     let cls = 'bg-bg-muted text-text-subtle'
     if (mode === 'none') {
-      state = '已停用(none)'
+      state = t('已停用(none)')
       cls = 'bg-bg-muted text-text-subtle'
     } else if (entry.installed) {
-      state = entry.stale ? '已过期' : '已加载'
+      state = entry.stale ? t('已过期') : t('已加载')
       cls = entry.stale ? 'bg-accent-warn/15 text-accent-warn' : 'bg-accent-success/15 text-accent-success'
     }
     return {
@@ -181,7 +184,7 @@ const dbRows = computed(() => {
       installed,
       state,
       cls,
-      desc: `${entry.entry_count ?? 0} 条 · 来源 ${mode}${entry.stale ? ' · 过期可重载' : ''}`,
+      desc: t('{n0} 条 · 来源 {n1}{n2}', { n0: entry.entry_count ?? 0, n1: mode, n2: entry.stale ? t(' · 过期可重载') : '' }),
       error: name === 'use_this_instead' ? utiError.value : '',
     }
   })
@@ -196,9 +199,9 @@ const dbSources = ref([])
 
 const rulesDbText = computed(() => {
   const info = rulesDbInfo.value
-  if (!info) return '读取中…'
-  if (!info.installed) return '未安装'
-  return `${info.entry_count} 条规则 · ${info.stale ? '已过期' : '新鲜'}`
+  if (!info) return t('读取中…')
+  if (!info.installed) return t('未安装')
+  return t('{n0} 条规则 · {n1}', { n0: info.entry_count, n1: info.stale ? t('已过期') : t('新鲜') })
 })
 
 async function loadRulesDbInfo() {

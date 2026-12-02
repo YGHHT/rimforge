@@ -8,6 +8,7 @@ export default {
       wait: 'click',
       color: 'blue',
       navigate: { page: 'sorting', params: { sidebarTab: 'rules' } },
+      action: ({ ui }) => { ui.sidebarTab = 'rules' },
     },
     {
       text: '规则冲突在页底冲突面板;来源优先级以后可直接在合并链上调整。',

@@ -14,10 +14,17 @@ from ..core.errors import ErrorCode, RimForgeError
 
 
 class ToolScope(StrEnum):
-    """Permission scope required to call a tool."""
+    """Permission scope required to call a tool.
+
+    ``ADMIN`` is reserved for apply/rollback-style operations that touch disk or
+    user data. No tool uses it today and MCP keys are never issued with it — the
+    UI bridge is the only caller. It exists so a future admin tool cannot be
+    smuggled in under the ``write`` (draft-only) scope.
+    """
 
     READ = "read"
     WRITE = "write"
+    ADMIN = "admin"
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +39,15 @@ class ToolSpec:
     read_only: bool = True
     destructive: bool = False
     idempotent: bool = True
+
+    @property
+    def tier(self) -> ToolScope:
+        """Highest scope this tool needs; used for catalog grouping/UX."""
+        if ToolScope.ADMIN in self.scopes:
+            return ToolScope.ADMIN
+        if ToolScope.WRITE in self.scopes:
+            return ToolScope.WRITE
+        return ToolScope.READ
 
     def input_schema(self) -> dict[str, Any]:
         """Return a JSON schema for the tool arguments."""

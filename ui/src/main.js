@@ -18,4 +18,9 @@ const { t } = createI18n(localeRef)
 app.provide('t', t)
 app.config.globalProperties.$t = t
 
+// 运行时 DOM 翻译:兜底未包 t() 的硬编码中文(零源码风险)
+import { startDomTranslator, refreshDomTranslator } from './lib/domTranslator.js'
+import { watch } from 'vue'
 app.mount('#app')
+startDomTranslator(localeRef)
+watch(localeRef, (v) => refreshDomTranslator(v))

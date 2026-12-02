@@ -23,8 +23,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
-import { useUiStore, PAGES } from './stores/ui'
+import { inject, computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { useUiStore, PAGES, VALID_LOCALES } from './stores/ui'
 import { useModStore } from './stores/mods'
 import AppHeader from './components/AppHeader.vue'
 import AppSidebar from './components/AppSidebar.vue'
@@ -53,6 +53,9 @@ import ConflictResolver from './components/ConflictResolver.vue'
 
 const ui = useUiStore()
 const modStore = useModStore()
+
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
 
 // 11 页终态(16→11 折叠,docs/pages-spec.md §16):残留/传输/快照/数据/工具 独立页取消
 const PAGE_COMPONENTS = {
@@ -87,7 +90,7 @@ function onExplainClick(event) {
   const rect = target.getBoundingClientRect()
   const bubble = document.createElement('div')
   bubble.id = 'explain-bubble'
-  bubble.textContent = target.getAttribute('data-explanation') || '(无说明)'
+  bubble.textContent = target.getAttribute('data-explanation') || t('(无说明)')
   bubble.style.cssText = `position:fixed;z-index:70;max-width:320px;left:${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px;top:${Math.min(rect.bottom + 6, window.innerHeight - 90)}px;background:#1f2937;color:#e5e7eb;border:1px solid #4b5563;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.4;box-shadow:0 8px 20px rgba(0,0,0,.4)`
   document.body.appendChild(bubble)
 }
@@ -165,7 +168,7 @@ onMounted(async () => {
   const saved = Number(modStore.settings?.font_px)
   if (saved >= 16 && saved <= 24 && saved !== ui.fontPx) ui.setFontPx(saved)
   const savedLocale = modStore.settings?.locale
-  if (savedLocale === 'zh' || savedLocale === 'en') ui.setLocale(savedLocale)
+  if (savedLocale && VALID_LOCALES.includes(savedLocale)) ui.setLocale(savedLocale)
   const savedTheme = modStore.settings?.theme
   if (savedTheme === 'dark' || savedTheme === 'light' || savedTheme === 'cyber') ui.setTheme(savedTheme)
   // WebView2 profile 被清掉时，从 settings.json 恢复教程完成标记（避免每次启动重弹）

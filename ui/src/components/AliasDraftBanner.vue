@@ -2,24 +2,22 @@
   <!-- AI 别名草稿横幅:MCP submit_alias_draft 产草稿,此处审阅应用(RimCrow review-modal 语义) -->
   <div
     v-if="drafts.length"
-    data-explanation="AI 别名草稿:逐条检查别名与备注,可编辑后应用;空值不会写回,不会清空已有别名"
+    :data-explanation="t('AI 别名草稿:逐条检查别名与备注,可编辑后应用;空值不会写回,不会清空已有别名')"
     class="flex items-center gap-2 rounded-md border border-accent-cool/50 bg-accent-cool/10 px-3 py-1.5"
   >
     <AppIcon name="pencil" :size="13" class="shrink-0 text-accent-cool" />
-    <span class="text-xs font-bold">AI 别名草稿 {{ totalItems }} 条({{ drafts.length }} 组)</span>
+    <span class="text-xs font-bold">{{ t('AI 别名草稿') }} {{ totalItems }} {{ t('条(') }}{{ drafts.length }} {{ t('组)') }}</span>
     <span class="min-w-0 truncate text-[0.65rem] text-text-subtle">{{ summaryText }}</span>
     <div class="ml-auto flex shrink-0 gap-1">
       <button type="button" class="flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold hover:bg-bg-hover" @click="open = true">
-        <AppIcon name="eye" :size="11" />审阅
-      </button>
+        <AppIcon name="eye" :size="11" />{{ t('审阅') }} </button>
       <button
         type="button"
         class="flex items-center gap-1 rounded bg-accent-success px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-success hover:bg-accent-success/90"
         @click="applyDraft(drafts[0], editedItems(drafts[0]))"
-      ><AppIcon name="check" :size="11" />应用</button>
+      ><AppIcon name="check" :size="11" />{{ t('应用') }}</button>
       <button type="button" class="flex items-center gap-1 rounded bg-bg-inset px-2 py-0.5 text-[0.65rem] font-bold text-text-dim hover:bg-bg-hover" @click="discardDraft(drafts[0])">
-        <AppIcon name="x" :size="11" />忽略
-      </button>
+        <AppIcon name="x" :size="11" />{{ t('忽略') }} </button>
     </div>
   </div>
 
@@ -28,19 +26,17 @@
     <div class="flex max-h-full w-full max-w-3xl flex-col rounded-md border border-border-strong bg-bg-elevated shadow-xl">
       <div class="flex items-center gap-2 border-b border-border-base px-3 py-2">
         <AppIcon name="pencil" :size="14" class="text-accent-cool" />
-        <span class="text-xs font-bold">AI 别名草稿审阅</span>
-        <span class="text-[0.65rem] text-text-subtle">应用后写入用户数据(别名/备注);空值跳过</span>
+        <span class="text-xs font-bold">{{ t('AI 别名草稿审阅') }}</span>
+        <span class="text-[0.65rem] text-text-subtle">{{ t('应用后写入用户数据(别名/备注);空值跳过') }}</span>
         <button type="button" class="ml-auto rounded px-1.5 text-xs text-text-dim hover:bg-bg-hover" @click="open = false">×</button>
       </div>
       <div class="min-h-0 flex-1 overflow-auto p-2">
         <div v-for="draft in drafts" :key="draft.draft_id" class="mb-2 rounded-md border border-border-base bg-bg-surface p-2.5">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="text-xs font-bold">{{ draft.note || '别名建议' }}</span>
+            <span class="text-xs font-bold">{{ draft.note || t('别名建议') }}</span>
             <span v-if="draft.source_model" class="text-[0.6rem] text-text-subtle">{{ draft.source_model }}</span>
-            <span class="rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem]">{{ (draft.items || []).length }} 条</span>
-            <span v-if="(draft.unknown_ids || []).length" class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] text-accent-warn">
-              未知 {{ draft.unknown_ids.length }}(已忽略)
-            </span>
+            <span class="rounded bg-bg-muted px-1.5 py-0.5 text-[0.6rem]">{{ (draft.items || []).length }} {{ t('条') }}</span>
+            <span v-if="(draft.unknown_ids || []).length" class="rounded bg-accent-warn/15 px-1.5 py-0.5 text-[0.6rem] text-accent-warn"> {{ t('未知') }} {{ draft.unknown_ids.length }}{{ t('(已忽略)') }} </span>
             <span class="ml-auto text-[0.6rem] text-text-subtle">{{ formatTime(draft.created_at) }}</span>
           </div>
           <div class="mt-1.5 space-y-1">
@@ -56,36 +52,34 @@
               <input
                 v-model="item.alias"
                 type="text"
-                placeholder="通俗别名"
+                :placeholder="t('通俗别名')"
                 class="w-44 shrink-0 rounded border border-border-base bg-bg-surface px-1.5 py-0.5 text-[0.65rem] focus:border-accent-cool focus:outline-none"
               />
               <input
                 v-model="item.note"
                 type="text"
-                placeholder="备注(面向新手的说明)"
+                :placeholder="t('备注(面向新手的说明)')"
                 class="min-w-0 flex-1 rounded border border-border-base bg-bg-surface px-1.5 py-0.5 text-[0.65rem] focus:border-accent-cool focus:outline-none"
               />
               <button
                 type="button"
                 class="shrink-0 rounded px-1 text-[0.62rem] text-text-dim hover:bg-bg-hover"
-                title="清空这条(不写回)"
+                :title="t('清空这条(不写回)')"
                 @click="clearItem(draft.draft_id, index)"
-              >清空</button>
+              >{{ t('清空') }}</button>
             </div>
-            <p v-if="!(editing[draft.draft_id] || []).length" class="p-2 text-center text-[0.65rem] text-text-subtle">
-              本组没有可应用的条目
-            </p>
+            <p v-if="!(editing[draft.draft_id] || []).length" class="p-2 text-center text-[0.65rem] text-text-subtle"> {{ t('本组没有可应用的条目') }} </p>
           </div>
           <div class="mt-1.5 flex gap-1">
             <button
               type="button"
               class="rounded bg-accent-success px-2 py-0.5 text-[0.65rem] font-bold text-on-accent-success hover:bg-accent-success/90"
               @click="applyDraft(draft, editing[draft.draft_id])"
-            >应用本组</button>
-            <button type="button" class="rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] text-text-dim hover:bg-bg-hover" @click="discardDraft(draft)">忽略本组</button>
+            >{{ t('应用本组') }}</button>
+            <button type="button" class="rounded bg-bg-muted px-2 py-0.5 text-[0.65rem] text-text-dim hover:bg-bg-hover" @click="discardDraft(draft)">{{ t('忽略本组') }}</button>
           </div>
         </div>
-        <p v-if="!drafts.length" class="p-4 text-center text-xs text-text-subtle">草稿已清空</p>
+        <p v-if="!drafts.length" class="p-4 text-center text-xs text-text-subtle">{{ t('草稿已清空') }}</p>
       </div>
     </div>
   </div>
@@ -94,11 +88,14 @@
 <script setup>
 // AI 别名草稿横幅 + 审阅浮层:应用走 bridge alias_draft_apply(空值不写回),
 // 忽略走 alias_draft_discard;与 PlanBanner(排序草稿)平行,互不影响。
-import { computed, onMounted, ref } from 'vue'
+import { inject, computed, onMounted, ref } from 'vue'
 import { call } from '../lib/bridge'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
 import AppIcon from './AppIcon.vue'
+
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
 
 const modStore = useModStore()
 const drafts = ref([])
@@ -158,7 +155,7 @@ async function applyDraft(draft, items) {
   const res = await call('alias_draft_apply', { draft_id: draft.draft_id, items: payload })
   if (res?.ok) {
     const skipped = (res.skipped || []).length
-    toast.success(`已应用 ${res.applied} 条别名/备注${skipped ? `,跳过 ${skipped} 条(空值或未知模组)` : ''}`)
+    toast.success(t('已应用 {n0} 条别名/备注{n1}', { n0: res.applied, n1: skipped ? t(',跳过 {n0} 条(空值或未知模组)', { n0: skipped }) : '' }))
     await load()
     if (!drafts.value.length) open.value = false
   } else if (res?.error) {
@@ -169,7 +166,7 @@ async function applyDraft(draft, items) {
 async function discardDraft(draft) {
   const res = await call('alias_draft_discard', { draft_id: draft.draft_id })
   if (res?.ok) {
-    toast.info('已忽略该组别名草稿')
+    toast.info(t('已忽略该组别名草稿'))
     await load()
     if (!drafts.value.length) open.value = false
   } else if (res?.error) {

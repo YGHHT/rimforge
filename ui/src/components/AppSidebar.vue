@@ -50,7 +50,7 @@
     </div>
 
     <!-- 导航 -->
-    <nav class="flex-1 overflow-y-auto px-2 pb-2" aria-label="主导航">
+    <nav class="flex-1 overflow-y-auto px-2 pb-2" :aria-label="t('主导航')">
       <div v-for="group in ui.navGroups" :key="group.id" class="mb-2">
         <p class="px-2 pb-1 pt-1.5 text-[0.6rem] font-bold uppercase tracking-[0.14em] text-text-disabled">
           {{ t(`nav.${group.id}`) }}
@@ -59,7 +59,7 @@
           v-for="item in group.items"
           :key="item.id"
           :data-tour="`sidebar-${item.id}`"
-          :data-explanation="`侧栏导航:跳转到${t(`nav.${item.id}`)}页(Ctrl+1..9 快捷)`"
+          :data-explanation="t('侧栏导航:跳转到{n0}页(Ctrl+1..9 快捷)', { n0: t(`nav.${item.id}`) })"
           type="button"
           class="group relative flex w-full items-center gap-2 rounded-md px-2 py-[5px] text-xs font-medium"
           :title="shortcutOf[item.id] ? `${t(`nav.${item.id}`)} · ${shortcutOf[item.id]}` : t(`nav.${item.id}`)"

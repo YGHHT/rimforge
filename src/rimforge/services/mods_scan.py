@@ -16,10 +16,24 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _WS = re.compile(r"\s+")
+# 作者手写的字面转义(两个字符的 \n),不是真正的换行
+_ESCAPED_NEWLINE = re.compile(r"\\r\\n|\\n|\\r")
 
 
 def _text(root: ET.Element, tag: str) -> str:
     return _WS.sub(" ", (root.findtext(tag) or "").strip())
+
+
+def _description(root: ET.Element, tag: str = "description") -> str:
+    """Normalize a description, keeping paragraph breaks.
+
+    Workshop authors frequently write literal ``\\n`` instead of real newlines,
+    so the raw text is de-escaped first. ``_text`` would flatten everything to
+    one line, which loses the paragraphs the UI wants to render.
+    """
+    raw = _ESCAPED_NEWLINE.sub("\n", root.findtext(tag) or "")
+    lines = [line.strip() for line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 def _items(root: ET.Element, tag: str) -> list[str]:
@@ -164,7 +178,7 @@ def parse_about(about_path: Path, source: str, game_version: str = "") -> dict[s
         "author": _text(root, "author"),
         "version": versions[-1] if versions else "",
         "supported_versions": versions,
-        "description": _text(root, "description"),
+        "description": _description(root),
         "source": source,
         "dependencies": deps,
         "dependency_details": dep_details,

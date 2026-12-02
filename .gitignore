@@ -34,3 +34,4 @@ RimForge.spec
 
 # 本地一键打包脚本,不入库
 package.ps1
+一键打包.py

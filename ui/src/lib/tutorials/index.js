@@ -3,12 +3,20 @@ import firststeps from './firststeps'
 import sorting from './sorting'
 import conflicts from './conflicts'
 import aiSort from './ai-sort'
+import interlocks from './interlocks'
+import groups from './groups'
+import backup from './backup'
+import dependencies from './dependencies'
 
 export const TUTORIALS = {
   firststeps,
   sorting,
   conflicts,
   'ai-sort': aiSort,
+  interlocks,
+  groups,
+  backup,
+  dependencies,
 }
 
 export const TUTORIAL_LIST = [
@@ -16,4 +24,8 @@ export const TUTORIAL_LIST = [
   sorting,
   conflicts,
   aiSort,
+  interlocks,
+  groups,
+  backup,
+  dependencies,
 ]

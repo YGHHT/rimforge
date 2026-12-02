@@ -23,7 +23,7 @@
             type="button"
             class="rounded-md border border-border-base bg-bg-muted px-3 py-1.5 text-xs font-semibold text-text-dim hover:bg-bg-hover hover:text-text-main"
             @click="confirm.dismiss()"
-          >取消</button>
+          >{{ t('取消') }}</button>
           <button
             type="button"
             class="rounded-md px-3 py-1.5 text-xs font-bold"
@@ -31,7 +31,7 @@
               ? 'bg-accent-danger text-on-accent-danger hover:opacity-90'
               : 'bg-accent-primary text-on-accent-primary hover:opacity-90'"
             @click="confirm.accept()"
-          >{{ confirm.confirmLabel || '确认' }}</button>
+          >{{ confirm.confirmLabel || t('确认') }}</button>
         </div>
       </div>
     </div>
@@ -39,9 +39,12 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted } from 'vue'
+import { inject, onBeforeUnmount, onMounted } from 'vue'
 import { useConfirmStore } from '../stores/confirm'
 import AppIcon from './AppIcon.vue'
+
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
 
 const confirm = useConfirmStore()
 

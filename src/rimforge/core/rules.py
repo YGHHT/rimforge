@@ -130,6 +130,22 @@ def parse_community_rules(payload: dict[str, Any]) -> dict[str, list[ModRule]]:
     raw = payload.get("rules", payload)
     if not isinstance(raw, dict):
         raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "community rules payload must be an object")
+    # 第一遍:分别收集 loadBottom/loadTop 的冲突锚点。
+    # - 别人 loadAfter X(要排在 X 之后)→ 与 X 的 loadBottom 冲突(RJW 被
+    #   几十个附属模组 loadAfter,却被社区库钉末尾→刷 load_after_violated)
+    # - 别人 loadBefore X(要排在 X 之前)→ 与 X 的 loadTop 冲突
+    # 反过来不算:RocketMan 是一群性能补丁的 loadBefore 锚点,它自己沉底
+    # 是社区库本意,不能因为被 loadBefore 引用就丢掉 loadBottom。
+    after_targets: set[str] = set()
+    before_targets: set[str] = set()
+    for entry in raw.values():
+        if not isinstance(entry, dict):
+            continue
+        for key, bucket in (("loadAfter", after_targets), ("loadBefore", before_targets)):
+            targets = entry.get(key)
+            if isinstance(targets, dict):
+                bucket.update(str(target).strip().lower() for target in targets)
+
     result: dict[str, list[ModRule]] = {}
     for package_id, entry in raw.items():
         if not isinstance(entry, dict):
@@ -157,10 +173,14 @@ def parse_community_rules(payload: dict[str, Any]) -> dict[str, list[ModRule]]:
                 )
         for key, rule_type in (("loadTop", RuleType.TOP), ("loadBottom", RuleType.BOTTOM)):
             meta = entry.get(key)
-            if isinstance(meta, dict) and meta.get("value"):
-                rules.append(
-                    ModRule(target_id=package_id, rule_type=rule_type, source=RuleSource.COMMUNITY)
-                )
+            if not isinstance(meta, dict) or not meta.get("value"):
+                continue
+            pid = str(package_id).strip().lower()
+            # 只在绝对规则与别人对该包的相对声明冲突时丢弃
+            conflict = before_targets if rule_type == RuleType.TOP else after_targets
+            if pid in conflict:
+                continue
+            rules.append(ModRule(target_id=package_id, rule_type=rule_type, source=RuleSource.COMMUNITY))
         if rules:
             result[package_id.lower()] = rules
     return result

@@ -35,9 +35,12 @@
 <script setup>
 // 移植自 RimCrow frontend/src/shared/components/list/VirtualDragList.vue (MIT)。
 // RimForge 适配:去掉 i18n 与 RimCrow 专属 CSS 变量,颜色走语义令牌;store 写入仍由父组件完成。
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { inject, computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { cancelLongPressFeedback, completeLongPressFeedback, showLongPressFeedback } from '../directives/vLongPressFeedback'
+
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
@@ -126,20 +129,22 @@ watch(rowSizes, async () => {
 
 const getOffset = () => scrollRef.value?.scrollTop || 0
 const scrollToOffset = (offset = 0, options = {}) => {
-  if (!scrollRef.value) return
+  if (!scrollRef.value) return false
   const top = Math.max(0, Number(offset) || 0)
   if (options.behavior === 'smooth') {
     scrollRef.value.scrollTo({ top, behavior: 'smooth' })
-    return
+    return true
   }
   scrollRef.value.scrollTop = top
+  return true
 }
 const scrollToIndex = (index = 0, options = {}) => {
   // 搜索/定位时默认把目标放到视口中央，用户更容易在上下文中确认目标位置。
   // TanStack Virtual 会自动夹住顶部/底部边界：目标靠近列表首尾时不会强行留出不存在的空白。
+  if (!scrollRef.value) return false
   const align = options.align || 'center'
   const targetIndex = Math.max(0, Number(index) || 0)
-  if (options.behavior === 'smooth' && scrollRef.value) {
+  if (options.behavior === 'smooth') {
     const start = rowOffsets.value[targetIndex] || 0
     const size = getItemSize(targetIndex)
     const viewHeight = scrollRef.value.clientHeight || 0
@@ -149,16 +154,21 @@ const scrollToIndex = (index = 0, options = {}) => {
         ? start + size - viewHeight
         : start - ((viewHeight - size) / 2)
     const maxOffset = Math.max(0, totalSize.value - viewHeight)
-    scrollToOffset(Math.max(0, Math.min(rawOffset, maxOffset)), { behavior: 'smooth' })
-    return
+    return scrollToOffset(Math.max(0, Math.min(rawOffset, maxOffset)), { behavior: 'smooth' })
   }
-  virtualizer.value.scrollToIndex(targetIndex, { align })
+  try {
+    virtualizer.value.scrollToIndex(targetIndex, { align })
+    return true
+  } catch {
+    // 挂载首帧 scrollElement 还没就绪时 TanStack 会抛错:交给调用方重试
+    return false
+  }
 }
 const scrollToKey = async (key, options = {}) => {
   const index = items.value.findIndex(item => String(item?.[props.dataKey]) === String(key))
-  if (index === -1) return
+  if (index === -1) return false
   await nextTick()
-  scrollToIndex(index, options)
+  return scrollToIndex(index, options)
 }
 const refresh = async () => {
   await nextTick()
@@ -255,7 +265,7 @@ const createDragPreview = (event, item, sourceEl, pointerOffset = null) => {
     ].join(';')
     el.appendChild(card)
   } else {
-    el.textContent = String(item?.dragLabel || item?.name || item?.id || item?.[props.dataKey] || '拖拽项目')
+    el.textContent = String(item?.dragLabel || item?.name || item?.id || item?.[props.dataKey] || t('拖拽项目'))
   }
   if (count > 1) {
     // 多选时保留触发拖拽的真实卡片作为最上层，底下用卡堆表示批量操作。

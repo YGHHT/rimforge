@@ -170,7 +170,7 @@ UI 定稿后再做）。条目出处与验收见 `mcp-sort-transfer.md` §3/§5/
 | RimStack | 二分找坏模组 | ✅ | 诊断「找坏模组」；半量启停 + 快照，结束/取消恢复原列表 |
 | RimStack | 模组自动分类 | ✅ | `services/mod_categories.py`；模组页分类筛选 + 卡片徽标 |
 | RimStack | 实时文件监听 | ✅ | `watch_state` + App 3 秒 mtime 哨兵；排序页外部变化横幅（提示，不强推） |
-| RimCrow | Interlock 联锁 | ✅ | `services/interlocks.py` + sorter 后处理 + 排序页「联锁」页签/创建/解除；多选整组拖动 |
+| RimCrow | Interlock 联锁 | ✅ | `services/interlocks.py` + sorter 后处理 + 排序页「联锁」页签/创建/解除；多选整组拖动；失效成员标记 + 清理；来源指纹换源检测 |
 | RimSort | 多选拖拽 | ✅ | 排序页拖选中行整组移动；跨启用/停用按块插入 |
 | RimModManager | 通用游戏路径检测 | ✅ | `game_paths.py`：Windows/Linux/macOS Steam、Proton compatdata、Flatpak、GOG、Lutris、Heroic、Bottles 常见路径 |
 | RimModManager | 单实例锁 + 网络韧性 | ✅ | `core/single_instance.py`（命名互斥/文件锁）+ `services/http_client.py`（重试/退避/Steam 3 秒限流） |

@@ -15,6 +15,14 @@ http://127.0.0.1:18971/mcp
 
 > RimForge 没有旧的 SSE `/sse` 端点，只实现了 Streamable HTTP `/mcp`。只支持 SSE 的客户端接不上。
 
+## 权限分层
+
+- `read`：全部查询类工具（`get_*` / `list_*` / `search_mods` / `diagnose_load_order` / `read_log_blocks`）。stdio 和匿名访问只有这一层。
+- `write`：仅 `submit_load_order` / `submit_alias_draft`，**只产草稿，不写文件**；应用要在 RimForge UI 里确认。
+- `admin`：保留层（应用排序、回滚快照、写规则、启停模组），只在 UI bridge 内，MCP 密钥永不签发，`tools/list` 也不会出现。
+
+设置 → MCP →「工具与权限」页签可直接看到三层的工具名录和数量；`get_capabilities` 返回同一份分层数据。只读密钥在 `tools/list` 里就看不到写工具，不用等调用时报错。
+
 ## 1. 先生成密钥
 
 1. 打开 RimForge → 设置 → MCP。
@@ -29,6 +37,8 @@ rfk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 5. 复制明文。丢了就只能吊销后重建，服务端只存哈希。
+
+> 默认**明文不落盘**（`mcp_keys.json` 里只有 scrypt 哈希）。想随时回看/重发，打开密钥区的「允许再次复制密钥（明文落盘）」开关；只影响此后新建的密钥，已存明文不会被清除。
 
 ## 2. 密钥到底怎么写
 

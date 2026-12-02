@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-MAX_ENTRIES = 100
+MAX_ENTRIES = 500
 
 
 def _utc_now() -> str:
@@ -38,7 +38,15 @@ class AuditStore:
         tmp.write_text(json.dumps({"calls": calls[-MAX_ENTRIES:]}, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
-    def record(self, tool: str, key: str, started: float, ok: bool, error: str = "") -> dict[str, Any]:
+    def record(
+        self,
+        tool: str,
+        key: str,
+        started: float,
+        ok: bool,
+        error: str = "",
+        args: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         entry = {
             "ts": _utc_now(),
             "tool": tool,
@@ -46,6 +54,8 @@ class AuditStore:
             "ms": round((time.perf_counter() - started) * 1000, 1),
             "ok": ok,
             "error": error[:120],
+            # 只记参数名不记值:能看出"带了哪些入参",又不把排序/规则内容落进审计文件
+            "args": sorted(str(name) for name in (args or {})),
         }
         with self._lock:
             calls = self._load()
@@ -56,3 +66,16 @@ class AuditStore:
     def last(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock:
             return list(reversed(self._load()))[:limit]
+
+    def search(self, limit: int = 50, query: str = "") -> list[dict[str, Any]]:
+        """Latest calls, optionally filtered by tool/key substring (case-insensitive)."""
+        q = (query or "").strip().lower()
+        with self._lock:
+            calls = list(reversed(self._load()))
+        if q:
+            calls = [
+                call
+                for call in calls
+                if q in str(call.get("tool", "")).lower() or q in str(call.get("key", "")).lower()
+            ]
+        return calls[: max(1, min(limit, MAX_ENTRIES))]

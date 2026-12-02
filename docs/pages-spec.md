@@ -104,7 +104,7 @@
 | 工具侧栏(最右,可关) | 页签:临时 / 分组 / 联锁 / 备份 | 页签 | |
 | | 临时列表 | 列表 | 下次启动自动移除([RC] tempIds 语义);「取消」按钮 |
 | | 分组 | 列表+表单 | 名称输入 + 「保存当前」;每组「应用」(替换启用列表)/「删除」 |
-| | 联锁 | 列表+操作 | 选中 ≥2 个启用模组 → 「创建联锁」;联锁内整组移动;「解除」;一个模组只能属于一个联锁 |
+| | 联锁 | 列表+操作 | 选中 ≥2 个启用模组 → 「创建联锁」;联锁内整组移动;「解除」;一个模组只能属于一个联锁;成员被卸载(工坊取消订阅/删目录)后标「缺 N」,可「清理失效」(剩余 <2 项时整组删除);同 pid 但来源变化(同名不同作者/换工坊条目)标「换源」,可「确认换源」 |
 | | 备份 | 列表 | 最近 8 条快照 + 「显示全部」展开(全量管理);行内「复制清单」「恢复」(先自动备份)。快照的家(独立页已取消) |
 | 操作按钮组(侧栏底,[RC] 布局) | 扫描 / 自动排序 / 重置 / 保存(dirty 时「保存 *」脉冲) + **「导入清单」「复制排序」**([RS] File 菜单语义,只进不出) | 按钮组 | `rescan` / `autoSort` / `resetOrder` / `save` / `import_order_v2` / `export_order('text')`;下沿提示"保存前自动快照 · Ctrl+S" + 「查看改动」(DiffOverlay) |
 | 行右键菜单 | 复制 packageId / 置顶 / 上移 / 下移 / 设为临时(取消) / 解除联锁(若有) / 查看规则 | 菜单 | |
@@ -162,7 +162,7 @@ plan 采纳的规则标「AI」);规则编辑器**一期**=行内可编辑/用�
 | 故障排除 | 问题列表:严重度徽标/类型徽标/模组 chips(点击定位)/消息/evidence/建议动作 ul | 列表 | `get_issues`(diagnose_load_order,真实规则) |
 | 存档 | 左侧 .rws 列表(名称/版本/模组数)+ 右侧详情(已装/未启用/缺失、存档顺序);「应用该存档顺序」(先快照再写 ModsConfig) | 列表+详情 | `list_saves` / `save_details` / `apply_save_order` |
 | 找坏模组 | 二分向导:轮次/剩余候选/本轮停用;「启动游戏测试」「仍然报错」「正常了」「取消并恢复」 | 向导 | `bisect_start` / `bisect_step` / `bisect_cancel`;开始快照,结束恢复原列表 |
-| Harmony 内省 | 扫描已启用模组 DLL:补丁数/同方法冲突/可推断规则/扫描 DLL 数;冲突列表、推断 loadAfter 列表;「应用推断规则」「清除」 | 列表+按钮 | `harmony_scan` / `harmony_apply_rules` / `harmony_clear_rules`;dnfile 只读,规则 DYNAMIC 最低权重 |
+| Harmony 内省 | 扫描已启用模组 DLL:补丁数/同方法冲突/可推断规则/扫描 DLL 数;冲突列表(模组名可单点定位,「定位双方」临时聚焦冲突两项)、推断 loadAfter 列表;「应用推断规则」「清除」 | 列表+按钮 | `harmony_scan` / `harmony_apply_rules` / `harmony_clear_rules`;dnfile 只读,规则 DYNAMIC 最低权重 |
 | 依赖图 | 边列表:from ─▶ to(红色=缺失,「缺失」徽标);说明文字 | 列表 | 前端由 activeMods.dependencies 计算 |
 
 [MO2] problemsdialog 吸收的四个细节(源码 `problemsdialog.cpp` / `mainwindow.cpp`):
@@ -355,7 +355,7 @@ RimWorld .rml / RC- 分享码 / 纯文本等十格式全认)。导出仅保留�
 | 环境 | `InstancesPanel`:数量 + 模式徽标 + 说明(调试环境 data/ModsConfig.xml,不可删);环境卡:名称 + 「本地测试」徽标 + 使用中徽标 + ModsConfig 路径 + 删除 | `list/create/delete/switch_instance` |
 | 高级 | 数据目录说明;**调试模式开关**(状态徽标「调试状态运行中/未开启」+「打开调试文件夹」+ 叠加语义说明) | `set_debug_mode` / `open_debug_folder` |
 | 关于 | 应用更新(禁用待接入);版本号;设计参考致谢(RimCrow 行为规范/RimSort 格式语义/BMS 归因模式) | |
-| MCP | `McpSettings` 四段:①服务开关(HTTP 启动/停止 + 端口 1024-65535 + 运行地址,仅绑 127.0.0.1,无密钥时匿名只读;**stdio 独立进程,不受 HTTP 开关影响,显示客户端 PID/最近活动/累计调用**;「退出 RimForge 时结束后台 stdio 进程」默认开)②客户端密钥(名称+作用域只读/读写 → 新建;密钥仅显示一次+复制;密钥表:名称/作用域/创建/最近使用/吊销[60s 倒计时后物理删除])③客户端配置片段(密钥输入/新建后自动带入 + Claude Desktop stdio / Cursor / Cherry Studio / VS Code / Claude Code,各自 schema 与 Bearer 头,一键复制;详见 `docs/mcp-client-setup.md`)④调用审计(最近 20 条:时间/工具/客户端/耗时/结果) | `mcp_start/stop/create_key/list_keys/revoke/get_audit`;stdio 心跳 `data/mcp_stdio/*.json` + `%LOCALAPPDATA%\RimForge\mcp_stdio`;GUI 退出时按设置结束本安装目录的 `serve-mcp` |
+| MCP | `McpSettings` 六段:①服务开关(HTTP 启动/停止 + 端口 1024-65535 + 运行地址,仅绑 127.0.0.1,无密钥时匿名只读;**stdio 独立进程,不受 HTTP 开关影响,显示客户端 PID/最近活动/累计调用**;「退出 RimForge 时结束后台 stdio 进程」默认开)②客户端密钥(名称+作用域只读/读写 → 新建;默认密钥只显示一次,「允许再次复制(明文落盘)」开关默认关;密钥表:名称/作用域/创建/最近使用/吊销[60s 倒计时后物理删除])③工具与权限(按 read/write/admin 三层列工具名录与计数,数据来自 `mcp_tool_catalog`;admin 为保留层,仅 UI bridge,密钥不签发)④客户端配置片段(密钥输入/新建后自动带入 + Claude Desktop stdio / Cursor / Cherry Studio / VS Code / Claude Code,各自 schema 与 Bearer 头,一键复制;详见 `docs/mcp-client-setup.md`)⑤连接日志(最近 200 条)⑥调用审计(最近 100 条,后端环形保留 500;时间/工具/客户端/耗时/结果,可按客户端或工具过滤,入参悬停可见) | `mcp_start/stop/create_key/set_keep_plaintext/list_keys/revoke/get_audit/tool_catalog`;stdio 心跳 `data/mcp_stdio/*.json` + `%LOCALAPPDATA%\RimForge\mcp_stdio`;GUI 退出时按设置结束本安装目录的 `serve-mcp` |
 
 **待办(排序需求 R10/R13)**:排序策略下拉扩展;来源优先级;宽松互斥开关;tier 设置。
 
@@ -377,9 +377,13 @@ RimWorld .rml / RC- 分享码 / 纯文本等十格式全认)。导出仅保留�
 | 教程 | 触发 | 内容 |
 | --- | --- | --- |
 | firststeps | 首次启动自动 | **步骤 0「你从哪个工具来」**(BetterModSort/RimCrow/RimSort/新手;选完把对应导入入口——RC- 码/清单/规则库——并入后续步骤并高亮,老用户一进门就找到回家的路)+ 五步:①接上游戏(失败进 FirstRunSetup)→ ②认识模组库 → ③学会排序(拖拽/右键/自动排序)→ ④保存与后悔药(快照+回滚)→ ⑤连接 AI(可选,可跳过) |
-| sorting(主题) | 排序页菜单/引导页 | 拖拽跨栏、右键菜单、临时模组、分组、备份回滚 |
-| conflicts(主题) | 规则页/诊断页菜单 | 冲突怎么看:来源优先级、规则冲突、归因 |
-| ai-sort(主题) | 工作台 AI 卡/引导页 | AI 交卷→横幅确认→回滚 全流程 |
+| sorting(主题) | 排序页底部「排序引导」/引导页 | 拖拽跨栏、右键菜单、自动排序、保存与快照 |
+| conflicts(主题) | 规则页签「看引导」/诊断页/引导页 | 冲突怎么看:来源优先级、规则冲突、归因 |
+| interlocks(主题) | 排序页联锁页签「看引导」/引导页 | 联锁=原子组:整组移动语义、多选创建、页签查看/解除、自动排序保持链序、失效成员清理、换源确认 |
+| groups(主题) | 排序页分组页签「看引导」/引导页 | 分组=可复用方案:保存当前清单、应用替换、对比差异、保存后落盘 |
+| backup(主题) | 排序页备份页签「看引导」/引导页 | 保存即快照、恢复前安全备份、先对比再恢复 |
+| dependencies(主题) | 补全页「看引导」/引导页 | 排序前硬依赖检查、补全页分析、已安装未启用 vs 未安装 |
+| ai-sort(主题) | 工作台 AI 卡/设置-MCP/引导页 | AI 交卷→横幅确认→回滚 全流程 |
 
 机制(细节全部取自 [MO2] tutorials 源码: `tutorials.js` / `TutorialOverlay.qml` /
 `tutorial_firststeps_main.js`,吸收为 RimForge 规则):

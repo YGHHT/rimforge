@@ -102,11 +102,18 @@ class ReadContext:
         self.language_packs = language_packs
 
     def merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, EffectiveRules]:
-        """Per-mod rules including persisted user rules."""
+        """Per-mod rules: About native < community DB < user (DB loaded fresh each call)."""
         mods = mods if mods is not None else self.mods
+        try:
+            community = self.rules_db.load() if self.rules_db is not None else {}
+        except Exception:
+            community = {}
         rules: dict[str, EffectiveRules] = {}
         for pid, mod in mods.items():
             lists = [rules_from_mod(mod)]
+            community_rules = community.get(pid.lower())
+            if community_rules:
+                lists.append(community_rules)
             extra = self.user_rules.get(pid)
             if extra:
                 lists.append(extra)
@@ -119,6 +126,13 @@ def _effective_rules(context: ReadContext, package_id: str) -> EffectiveRules:
     if mod is None:
         raise RimForgeError(ErrorCode.NOT_FOUND, f"unknown mod: {package_id}")
     lists = [rules_from_mod(mod)]
+    try:
+        community = context.rules_db.load() if context.rules_db is not None else {}
+    except Exception:
+        community = {}
+    community_rules = community.get(mod.package_id.lower())
+    if community_rules:
+        lists.append(community_rules)
     extra = context.user_rules.get(mod.package_id)
     if extra:
         lists.append(extra)

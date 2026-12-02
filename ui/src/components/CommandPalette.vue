@@ -5,7 +5,7 @@
         ref="inputRef"
         v-model="query"
         type="text"
-        placeholder="搜索页面与操作…"
+        :placeholder="t('搜索页面与操作…')"
         class="w-full border-b border-border-base bg-transparent px-4 py-3 text-sm text-text-main outline-none placeholder:text-text-subtle"
         @keydown="onKeydown"
       />
@@ -23,21 +23,24 @@
           <span class="min-w-0 flex-1 truncate">{{ command.label }}</span>
           <span v-if="command.hint" class="font-mono text-[0.6rem] text-text-subtle">{{ command.hint }}</span>
         </button>
-        <p v-if="!filtered.length" class="p-4 text-center text-xs text-text-subtle">没有匹配的命令</p>
+        <p v-if="!filtered.length" class="p-4 text-center text-xs text-text-subtle">{{ t('没有匹配的命令') }}</p>
       </div>
       <div class="flex items-center gap-3 border-t border-border-base px-4 py-1.5 text-[0.6rem] text-text-subtle">
-        <span>↑↓ 选择</span><span>Enter 执行</span><span>Esc 关闭</span>
-        <span class="ml-auto">Ctrl+K 呼出</span>
+        <span>{{ t('↑↓ 选择') }}</span><span>{{ t('Enter 执行') }}</span><span>{{ t('Esc 关闭') }}</span>
+        <span class="ml-auto">{{ t('Ctrl+K 呼出') }}</span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { inject, computed, nextTick, ref, watch } from 'vue'
 import { useUiStore, PAGES } from '../stores/ui'
 import { useModStore } from '../stores/mods'
 import { toast } from '../lib/toast'
+
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
 
 const ui = useUiStore()
 const modStore = useModStore()
@@ -60,16 +63,16 @@ watch(open, async (visible) => {
 const commands = computed(() => {
   const list = PAGES.map((page, index) => ({
     id: `page:${page.id}`,
-    category: '页面',
-    label: `打开「${page.label}」`,
+    category: t('页面'),
+    label: t('打开「{n0}」', { n0: t(page.label) }),
     hint: index < 9 ? `Ctrl+${index + 1}` : '',
     run: () => ui.navigate(page.id),
   }))
   list.push(
     {
       id: 'action:auto-sort',
-      category: '排序',
-      label: '自动排序',
+      category: t('排序'),
+      label: t('自动排序'),
       hint: '',
       run: async () => {
         await modStore.autoSort()
@@ -78,29 +81,29 @@ const commands = computed(() => {
     },
     {
       id: 'action:save',
-      category: '排序',
-      label: '保存排序（自动快照）',
+      category: t('排序'),
+      label: t('保存排序（自动快照）'),
       hint: 'Ctrl+S',
       run: () => modStore.applySort(),
     },
     {
       id: 'action:reset',
-      category: '排序',
-      label: '重置为上次保存的顺序',
+      category: t('排序'),
+      label: t('重置为上次保存的顺序'),
       hint: '',
       run: () => modStore.resetOrder(),
     },
     {
       id: 'action:refresh-issues',
-      category: '诊断',
-      label: '重新检查问题',
+      category: t('诊断'),
+      label: t('重新检查问题'),
       hint: '',
       run: () => modStore.loadIssues(),
     },
     {
       id: 'action:rules',
-      category: '规则',
-      label: '打开规则编辑器',
+      category: t('规则'),
+      label: t('打开规则编辑器'),
       hint: '',
       run: () => {
         ui.navigate('sorting', { sidebarTab: 'rules' })
@@ -108,8 +111,8 @@ const commands = computed(() => {
     },
     {
       id: 'action:instances',
-      category: '设置',
-      label: '打开「环境」设置（多 ModsConfig）',
+      category: t('设置'),
+      label: t('打开「环境」设置（多 ModsConfig）'),
       hint: '',
       run: () => {
         ui.settingsTab = 'instances'
@@ -118,15 +121,15 @@ const commands = computed(() => {
     },
     {
       id: 'action:rescan',
-      category: '排序',
-      label: '扫描模组目录与 ModsConfig',
+      category: t('排序'),
+      label: t('扫描模组目录与 ModsConfig'),
       hint: '',
       run: () => modStore.rescan(),
     },
     {
       id: 'action:diff',
-      category: '排序',
-      label: '查看与上次保存的差异',
+      category: t('排序'),
+      label: t('查看与上次保存的差异'),
       hint: 'Ctrl+D',
       run: () => {
         ui.diffOpen = true
@@ -134,15 +137,15 @@ const commands = computed(() => {
     },
     {
       id: 'action:undo',
-      category: '排序',
-      label: '撤销上次改动',
+      category: t('排序'),
+      label: t('撤销上次改动'),
       hint: 'Ctrl+Z',
       run: () => modStore.undo(),
     },
     {
       id: 'action:issues',
-      category: '诊断',
-      label: '查看冲突与问题',
+      category: t('诊断'),
+      label: t('查看冲突与问题'),
       hint: '',
       run: () => {
         ui.issuesOpen = true
@@ -150,8 +153,8 @@ const commands = computed(() => {
     },
     {
       id: 'action:help',
-      category: '帮助',
-      label: '打开帮助与快速上手',
+      category: t('帮助'),
+      label: t('打开帮助与快速上手'),
       hint: 'F1',
       run: () => {
         ui.helpOpen = true
@@ -159,15 +162,15 @@ const commands = computed(() => {
     },
     {
       id: 'nav:settings-mcp',
-      category: '设置',
-      label: '打开 MCP 设置',
+      category: t('设置'),
+      label: t('打开 MCP 设置'),
       hint: '',
       run: () => ui.navigate('settings', { tab: 'mcp' }),
     },
     {
       id: 'nav:settings-appearance',
-      category: '设置',
-      label: '打开外观设置（字号）',
+      category: t('设置'),
+      label: t('打开外观设置（字号）'),
       hint: '',
       run: () => ui.navigate('settings', { tab: 'appearance' }),
     },
@@ -203,7 +206,7 @@ function onKeydown(event) {
 
 function run(command) {
   close()
-  Promise.resolve(command.run()).catch((error) => toast.error(`执行失败：${error?.message || error}`))
+  Promise.resolve(command.run()).catch((error) => toast.error(t('执行失败：{n0}', { n0: error?.message || error })))
 }
 
 function close() {

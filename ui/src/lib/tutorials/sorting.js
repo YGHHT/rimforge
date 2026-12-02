@@ -11,7 +11,7 @@ export default {
       navigate: { page: 'sorting' },
     },
     {
-      text: '右键任意行:复制 packageId、置顶、上移/下移、设为临时、查看规则。',
+      text: '右键任意行:复制 ID、置顶、上移/下移、设为临时、查看规则。',
       target: 'sorting-active-list',
       wait: 'click',
       color: 'blue',

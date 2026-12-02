@@ -6,9 +6,21 @@ const TOAST_LIMIT = 4 // 同屏上限,超出淘汰最旧,防止高频操作刷�
 let seq = 0
 
 function push(item, timeout) {
+  // Infinity = 持久提示(外部变化哨兵),不设定时器;其他提示超时淘汰也走 dismiss,
+  // 保证 onDismiss 回调(忽略/重扫状态同步)一致触发。
+  item._timeout = timeout
+  if (Number.isFinite(timeout)) {
+    item._timer = setTimeout(() => dismiss(item.id, 'timeout'), timeout)
+  }
   toasts.push(item)
-  item._timer = setTimeout(() => dismiss(item.id), timeout)
-  if (toasts.length > TOAST_LIMIT) toasts.splice(0, toasts.length - TOAST_LIMIT)
+  if (toasts.length > TOAST_LIMIT) {
+    // 持久提示(如外部变化哨兵)不能被普通提示挤掉:优先淘汰最旧的非持久项
+    const victim = toasts.findIndex((entry) => Number.isFinite(entry._timeout))
+    const index = victim >= 0 ? victim : 0
+    const [extra] = toasts.splice(index, 1)
+    clearTimeout(extra._timer)
+    extra.onDismiss?.(extra, 'limit')
+  }
 }
 
 export function toast(message, type = 'info', timeout = 3200) {
@@ -17,8 +29,9 @@ export function toast(message, type = 'info', timeout = 3200) {
   const last = toasts[toasts.length - 1]
   if (last && !last.action && last.message === message && last.type === type) {
     last.count = (last.count || 1) + 1
+    last._timeout = timeout
     clearTimeout(last._timer)
-    last._timer = setTimeout(() => dismiss(last.id), timeout)
+    if (Number.isFinite(timeout)) last._timer = setTimeout(() => dismiss(last.id, 'timeout'), timeout)
     return last.id
   }
   const id = ++seq
@@ -26,16 +39,20 @@ export function toast(message, type = 'info', timeout = 3200) {
   return id
 }
 
-export function dismiss(id) {
+export function dismiss(id, reason = 'manual') {
   const index = toasts.findIndex((item) => item.id === id)
-  if (index >= 0) toasts.splice(index, 1)
+  if (index >= 0) {
+    const [item] = toasts.splice(index, 1)
+    item?.onDismiss?.(item, reason)
+  }
 }
 
-// 带动作按钮的 toast(如应用成功后的「撤销」);action = { label, run }
+// 带动作按钮的 toast(如应用成功后的「撤销」);action = { label, run, onDismiss }
 // 不参与合并:每条都带独立按钮,并入会让用户找不到撤销入口。
-export function toastAction(message, action, timeout = 6000) {
+// type 可指定告警色;onDismiss 在关闭(含点主体关闭)时触发,用于同步外部状态。
+export function toastAction(message, action, timeout = 6000, type = 'success') {
   const id = ++seq
-  push({ id, message, type: 'success', action }, timeout)
+  push({ id, message, type, action, onDismiss: action?.onDismiss }, timeout)
   return id
 }
 toast.action = toastAction

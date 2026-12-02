@@ -1,7 +1,7 @@
 """Built-in tool catalogue.
 
-P0 exposes two diagnostic tools so MCP connectivity can be verified end to end.
-Domain tools are added in P4 (read) and P5 (write).
+``ping`` proves connectivity end to end; ``get_capabilities`` is the machine
+readable permission map (derived from the registry, never hardcoded).
 """
 
 from __future__ import annotations
@@ -25,17 +25,44 @@ def ping(message: str = "ping") -> dict[str, Any]:
     return {"pong": message, "version": __version__}
 
 
-def get_capabilities() -> dict[str, Any]:
-    """Describe the current server surface."""
+def get_capabilities(registry: ToolRegistry) -> dict[str, Any]:
+    """Describe the live server surface — counts and names come from the registry."""
+    tiers: dict[str, list[str]] = {"read": [], "write": [], "admin": []}
+    for spec in registry.list():
+        tiers[spec.tier.value].append(spec.name)
     return {
         "name": "rimforge-mcp",
         "version": __version__,
-        "phase": "P0",
         "transports": ["stdio", "streamable-http"],
-        "scopes": ["read", "write"],
-        "read_tools": ["ping", "get_capabilities"],
-        "write_tools": [],
-        "notes": "Domain read tools land in P4; sorting write tools land in P5.",
+        "scopes": ["read", "write", "admin"],
+        "tiers": {
+            "read": {
+                "description": "Read-only queries. The default on every transport.",
+                "tools": tiers["read"],
+            },
+            "write": {
+                "description": (
+                    "Draft submission only. These tools never write files or user data; "
+                    "the user reviews and applies the draft in the RimForge UI."
+                ),
+                "tools": tiers["write"],
+            },
+            "admin": {
+                "description": (
+                    "Reserved for apply/rollback/rule writes. Never issued to MCP clients; "
+                    "only the UI bridge can call these."
+                ),
+                "tools": tiers["admin"],
+            },
+        },
+        "counts": {name: len(items) for name, items in tiers.items()},
+        "read_tools": tiers["read"],
+        "write_tools": tiers["write"],
+        "notes": (
+            "stdio never receives write scope. HTTP without a key is read-only and only "
+            "while no key has ever been issued. Key scopes are resolved per request and "
+            "filter tools/list."
+        ),
     }
 
 
@@ -54,8 +81,11 @@ def build_registry() -> ToolRegistry:
     registry.register(
         ToolSpec(
             name="get_capabilities",
-            description="Describe the MCP server surface and implemented phase.",
-            handler=get_capabilities,
+            description=(
+                "Describe the MCP server surface: per-tier tool names and counts "
+                "(read / write drafts / reserved admin)."
+            ),
+            handler=lambda: get_capabilities(registry),
             scopes=frozenset({ToolScope.READ}),
         )
     )

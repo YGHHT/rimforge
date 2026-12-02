@@ -113,7 +113,10 @@ def cmd_serve_mcp(args: argparse.Namespace) -> int:
     plaintext = str(args.key or os.environ.get("RIMFORGE_MCP_KEY", "")).strip()
     if plaintext:
         store_path = Path(args.key_store) if args.key_store else _app_root() / "data" / "mcp_keys.json"
-        record = KeyStore(store_path).verify(plaintext)
+        store = KeyStore(store_path)
+        # 与 GUI 保持同一策略:默认只存哈希,不开明文落盘
+        store.keep_plaintext = bridge.keystore.keep_plaintext
+        record = store.verify(plaintext)
         if record is None:
             print("invalid MCP key", file=sys.stderr)
             return 2

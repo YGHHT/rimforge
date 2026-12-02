@@ -16,6 +16,9 @@ from ..core.errors import ErrorCode, RimForgeError
 
 SCOPES_READ: frozenset[str] = frozenset({"read"})
 SCOPES_READ_WRITE: frozenset[str] = frozenset({"read", "write"})
+# 可由客户端密钥持有的全部 scope。``admin`` 是预留层(应用/回滚/写规则),
+# 只走 UI bridge,KeyStore 拒绝为它签发密钥。
+ISSUABLE_SCOPES: frozenset[str] = SCOPES_READ_WRITE
 
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
@@ -109,6 +112,9 @@ class KeyStore:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        # True = 明文随记录落盘,UI 可随时重发;False = 只显示一次(安全默认)。
+        # Bridge 按 settings.mcp_keep_plaintext 覆盖;CLI 直接构造时保持兼容。
+        self.keep_plaintext = True
 
     def _load(self) -> list[ClientKey]:
         if not self.path.exists():
@@ -138,10 +144,20 @@ class KeyStore:
         *,
         store: bool = True,
     ) -> tuple[ClientKey, str]:
-        """Create a key and return (record, plaintext). Plaintext persists for re-copy."""
+        """Create a key and return (record, plaintext).
+
+        ``plaintext`` is always returned so the caller can show it once; the copy
+        stored in the record is only kept when ``keep_plaintext`` is enabled.
+        """
         clean_name = name.strip()
         if not clean_name:
             raise RimForgeError(ErrorCode.INVALID_ARGUMENT, "client name is required")
+        unknown = set(scopes) - ISSUABLE_SCOPES
+        if unknown:
+            raise RimForgeError(
+                ErrorCode.INVALID_ARGUMENT,
+                f"scopes not issuable to MCP clients: {sorted(unknown)}",
+            )
         plaintext = "rfk_" + secrets.token_urlsafe(32)
         salt = secrets.token_bytes(16)
         key = ClientKey(
@@ -151,7 +167,7 @@ class KeyStore:
             key_hash=_hash_key(plaintext, salt),
             scopes=sorted(scopes),
             created_at=_utc_now(),
-            plaintext=plaintext,
+            plaintext=plaintext if self.keep_plaintext else "",
         )
         if store:
             keys = self._purged()
@@ -169,7 +185,7 @@ class KeyStore:
             candidate = _hash_key(plaintext, bytes.fromhex(key.salt))
             if hmac.compare_digest(candidate, key.key_hash):
                 key.last_used_at = _utc_now()
-                if key.plaintext != plaintext:
+                if self.keep_plaintext and key.plaintext != plaintext:
                     key.plaintext = plaintext
                 keys = [key if item.id == key.id else item for item in self._purged()]
                 self._save(keys)

@@ -105,7 +105,7 @@ async function onSave() {
   if (res?.ok) {
     open.value = false
   } else if (res?.error) {
-    error.value = res.error.message || '保存失败'
+    error.value = res.error.message || t('保存失败')
   }
 }
 

@@ -51,6 +51,9 @@ def run_desktop(debug: bool = False) -> int:
     setup_logging(bridge.root / "data", debug=debug)
     # MCP HTTP 常驻开关(SJMCL 语义):开了就随应用自动拉起;失败只记录不打断启动
     bridge.mcp_autostart_service()
+    # 过期数据库后台静默更新(RimSort update_databases_on_startup 语义):
+    # 只更 github/url 模式的 stale 库,local 用户手抄规则绝不覆盖
+    bridge.auto_update_databases()
     # WebView2 会因注册表缺失 .js/.css 的 MIME 类型（按 text/plain 返回）拒绝执行脚本；
     # file:// 入口路径含中文/空格/#/% 时解析也不稳定，统一用 as_uri() 规范编码。
     import mimetypes

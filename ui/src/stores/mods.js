@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { call } from '../lib/bridge'
 import { toast } from '../lib/toast'
+import { t } from '../i18n/index.js'
 
 let scanTimer = null
 
@@ -105,22 +106,22 @@ export const useModStore = defineStore('mods', {
     undo() {
       const previous = this.undoStack.pop()
       if (!previous) {
-        toast.info('没有可撤销的操作')
+        toast.info(t('没有可撤销的操作'))
         return
       }
       this.redoStack.push([...this.activeIds])
       this.setMods(this.orderedMods(previous), previous, { record: false })
-      toast.success('已撤销')
+      toast.success(t('已撤销'))
     },
     redo() {
       const next = this.redoStack.pop()
       if (!next) {
-        toast.info('没有可重做的操作')
+        toast.info(t('没有可重做的操作'))
         return
       }
       this.undoStack.push([...this.activeIds])
       this.setMods(this.orderedMods(next), next, { record: false })
-      toast.success('已重做')
+      toast.success(t('已重做'))
     },
     async loadWorkspace() {
       const res = await call('get_workspace')
@@ -153,18 +154,24 @@ export const useModStore = defineStore('mods', {
           scanTimer = null
           await this.loadWorkspace()
           await this.loadIssues()
-          toast.success('模组扫描完成')
+          // 重扫后联锁成员的「已安装/缺失」状态可能变了,顺带刷新标注
+          await this.loadInterlocks()
+          toast.success(t('模组扫描完成'))
         }
       }, 800)
     },
     async rescan() {
       const res = await call('rescan')
       if (res?.ok) {
-        toast.success(`扫描完成：${res.mods} 个模组，启用 ${res.active} 个${res.broken ? `，${res.broken} 个无法解析` : ''}`)
+        toast.success(t('扫描完成：{n0} 个模组，启用 {n1} 个{n2}', { n0: res.mods, n1: res.active, n2: (res.broken ? t('，{n0} 个无法解析', { n0: res.broken }) : '') }))
         await this.loadWorkspace()
         await this.loadIssues()
+        await this.loadInterlocks()
+        // 重扫已把模组目录 + ModsConfig 的磁盘现状全量读进来,外部变化哨兵
+        // 没有待处理项了;不清掉的话手动扫描后横幅会一直挂着旧提示
+        this.clearExternalChanges()
       } else if (res?.error) {
-        toast.error(`扫描失败：${res.error.message}`)
+        toast.error(t('扫描失败：{n0}', { n0: res.error.message }))
       }
       return res
     },
@@ -189,7 +196,7 @@ export const useModStore = defineStore('mods', {
       if (res?.ok) {
         this.bisect = res
         await this.loadWorkspace()
-        toast.success(`二分开始：本轮停用 ${res.disabled.length} 个候选模组`)
+        toast.success(t('二分开始：本轮停用 {n0} 个候选模组', { n0: res.disabled.length }))
       } else if (res?.error) toast.error(res.error.message)
       return res
     },
@@ -198,7 +205,7 @@ export const useModStore = defineStore('mods', {
       if (res?.found) {
         this.bisect = res
         await this.loadWorkspace()
-        toast.warning(`找到嫌疑模组：${res.found}（原列表已恢复）`)
+        toast.warning(t('找到嫌疑模组：{n0}（原列表已恢复）', { n0: res.found }))
       } else if (res?.ok) {
         this.bisect = res
         await this.loadWorkspace()
@@ -213,7 +220,7 @@ export const useModStore = defineStore('mods', {
       const res = await call('bisect_cancel')
       this.bisect = null
       await this.loadWorkspace()
-      toast.info('二分已取消，原列表已恢复')
+      toast.info(t('二分已取消，原列表已恢复'))
       return res
     },
     async bisectStatus() {
@@ -228,7 +235,7 @@ export const useModStore = defineStore('mods', {
     async applyPaths(overrides) {
       const res = await call('apply_paths', overrides)
       if (res?.ok) {
-        toast.success('路径已保存并生效')
+        toast.success(t('路径已保存并生效'))
         // 后端校验通过但有隐患(如缺 RimWorld 可执行文件)时附带 warnings
         if (res.warnings?.length) toast.warning(res.warnings.join(' '))
         await this.loadWorkspace()
@@ -242,8 +249,8 @@ export const useModStore = defineStore('mods', {
     },
     async launchGame() {
       const res = await call('launch_game')
-      if (res?.ok) toast.success('RimWorld 已启动')
-      else if (res?.error) toast.error(`启动失败：${res.error.message}`)
+      if (res?.ok) toast.success(t('RimWorld 已启动'))
+      else if (res?.error) toast.error(t('启动失败：{n0}', { n0: res.error.message }))
       return res
     },
     async exportOrder(format) {
@@ -251,9 +258,9 @@ export const useModStore = defineStore('mods', {
       if (res?.text !== undefined) {
         try {
           await navigator.clipboard.writeText(res.text)
-          toast.success(`已复制 ${res.count} 项（${format} 格式）`)
+          toast.success(t('已复制 {n0} 项（{n1} 格式）', { n0: res.count, n1: format }))
         } catch {
-          toast.warning('复制失败，但内容已生成')
+          toast.warning(t('复制失败，但内容已生成'))
         }
       }
       return res
@@ -262,9 +269,9 @@ export const useModStore = defineStore('mods', {
       const res = await call('import_order', text)
       if (res?.ok) {
         await this.loadWorkspace()
-        toast.success(`已应用 ${res.applied} 项${res.unknown?.length ? `，${res.unknown.length} 项未知已跳过` : ''}`)
+        toast.success(t('已应用 {n0} 项{n1}', { n0: res.applied, n1: (res.unknown?.length ? t('，{n0} 项未知已跳过', { n0: res.unknown.length }) : '') }))
       } else if (res?.error) {
-        toast.error(`导入失败：${res.error.message}`)
+        toast.error(t('导入失败：{n0}', { n0: res.error.message }))
       }
       return res
     },
@@ -284,7 +291,7 @@ export const useModStore = defineStore('mods', {
         else list.push(mod)
         this.inactiveMods = list
       }
-      if (mod) toast.success(`「${mod.name}」已停用，保存后生效`)
+      if (mod) toast.success(t('「{n0}」已停用，保存后生效', { n0: mod.name }))
     },
     enableMod(packageId) {
       this.enableModAt(packageId, null)
@@ -298,7 +305,7 @@ export const useModStore = defineStore('mods', {
       if (index >= 0) ids.splice(index, 0, packageId)
       else ids.push(packageId)
       this.setMods(this.orderedMods(ids), ids)
-      toast.success(`「${mod.name}」已启用，位置 #${ids.indexOf(packageId) + 1}`)
+      toast.success(t('「{n0}」已启用，位置 #{n1}', { n0: mod.name, n1: ids.indexOf(packageId) + 1 }))
     },
     // 批量停用：一次 setMods 只留一条撤销记录；beforeId 给定时插到该行之前。
     disableMods(packageIds, beforeId = null) {
@@ -312,7 +319,7 @@ export const useModStore = defineStore('mods', {
       if (index >= 0) list.splice(index, 0, ...removedMods)
       else list.push(...removedMods)
       this.inactiveMods = list
-      toast.success(`已停用 ${removedMods.length} 个模组，保存后生效`)
+      toast.success(t('已停用 {n0} 个模组，保存后生效', { n0: removedMods.length }))
       return removedMods.length
     },
     // 批量启用：beforeId 给定时插到该行之前，否则追加到末尾。
@@ -326,7 +333,7 @@ export const useModStore = defineStore('mods', {
       else ids.push(...mods.map((mod) => mod.packageId))
       this.setMods(this.orderedMods(ids), ids)
       this.inactiveMods = this.inactiveMods.filter((mod) => !wanted.has(mod.packageId))
-      toast.success(`已启用 ${mods.length} 个模组，位置 #${index >= 0 ? index + 1 : ids.length - mods.length + 1}`)
+      toast.success(t('已启用 {n0} 个模组，位置 #{n1}', { n0: mods.length, n1: index >= 0 ? index + 1 : ids.length - mods.length + 1 }))
       return mods.length
     },
     // 列表内拖动：整组移到 beforeId 之前；beforeId 为空表示移到末尾。
@@ -369,17 +376,17 @@ export const useModStore = defineStore('mods', {
         if (merged.length) {
           const mergedSet = new Set(merged)
           this.inactiveMods = this.inactiveMods.filter((mod) => !mergedSet.has(mod.packageId))
-          toast.info(`检测到 ModsConfig 在外部被修改，已把外部启用的 ${merged.length} 个模组并入排序`)
+          toast.info(t('检测到 ModsConfig 在外部被修改，已把外部启用的 {n0} 个模组并入排序', { n0: merged.length }))
         }
         this.setMods(this.orderedMods(res.sorted_ids), res.sorted_ids)
         this.sortWarnings = Array.isArray(res.warnings) ? res.warnings : []
         const moved = res.sorted_ids.length
         const warnings = this.sortWarnings.length
         const cycle = this.sortWarnings.find((item) => item.evidence)
-        const detail = cycle ? `，如 ${cycle.evidence}` : ''
+        const detail = cycle ? t('，如 {n0}', { n0: cycle.evidence }) : ''
         const lpMoved = Array.isArray(res.language_packs_moved) ? res.language_packs_moved.length : 0
         toast.success(
-          `自动排序完成：${moved} 个模组${warnings ? `，破环 ${warnings} 次${detail}` : ''}${lpMoved ? `，语言包贴边 ${lpMoved}` : ''}`,
+          t('自动排序完成：{n0} 个模组{n1}{n2}', { n0: moved, n1: (warnings ? t('，破环 {n0} 次{n1}', { n0: warnings, n1: detail }) : ''), n2: (lpMoved ? t('，语言包贴边 {n0}', { n0: lpMoved }) : '') }),
           'success',
           warnings ? 6000 : 3200,
         )
@@ -398,12 +405,18 @@ export const useModStore = defineStore('mods', {
     async applySort() {
       const res = await call('apply_sort', this.activeIds)
       if (res?.ok) {
+        // 与磁盘一致:后端 no-op(不写盘不建快照),前端也别刷列表、别说建了快照
+        if (res.unchanged) {
+          this.lastLoadedIds = [...this.activeIds]
+          toast.info(t('启用清单没有变化，未重复保存'))
+          return res
+        }
         this.lastLoadedIds = [...this.activeIds]
         await this.loadWorkspace()
         await this.loadSnapshots()
-        toast.success(`已保存并创建快照 ${res.snapshot_id || ''}`)
+        toast.success(t('已保存并创建快照 {n0}', { n0: res.snapshot_id || '' }))
       } else if (res?.error) {
-        toast.error(`保存失败：${res.error.message || res.error.code}`)
+        toast.error(t('保存失败：{n0}', { n0: res.error.message || res.error.code }))
       }
       return res
     },
@@ -412,9 +425,9 @@ export const useModStore = defineStore('mods', {
       if (res?.ok) {
         await this.loadWorkspace()
         await this.loadSnapshots()
-        toast.success(`已恢复快照（当前态已备份为 ${res.safety_snapshot_id || '安全快照'}）`)
+        toast.success(t('已恢复快照（当前态已备份为 {n0}）', { n0: (res.safety_snapshot_id || t('安全快照')) }))
       } else if (res?.error) {
-        toast.error(`恢复失败：${res.error.message || res.error.code}`)
+        toast.error(t('恢复失败：{n0}', { n0: res.error.message || res.error.code }))
       }
       return res
     },
@@ -440,7 +453,7 @@ export const useModStore = defineStore('mods', {
       const res = await call('apply_save_order', path)
       if (res?.ok) {
         await this.loadWorkspace()
-        toast.success(`已按存档恢复 ${res.applied} 项，保存后生效`)
+        toast.success(t('已按存档恢复 {n0} 项，保存后生效', { n0: res.applied }))
       } else if (res?.error) {
         toast.error(res.error.message)
       }
@@ -465,8 +478,8 @@ export const useModStore = defineStore('mods', {
     },
     async mcpStart(port) {
       const res = await call('mcp_start_service', port)
-      if (res?.ok) toast.success(`MCP 服务已启动：http://127.0.0.1:${res.port}/mcp`)
-      else if (res?.error) toast.error(`启动失败：${res.error.message}`)
+      if (res?.ok) toast.success(t('MCP 服务已启动：http://127.0.0.1:{n0}/mcp', { n0: res.port }))
+      else if (res?.error) toast.error(t('启动失败：{n0}', { n0: res.error.message }))
       // 后端已等待 uvicorn 就绪；再轮询确认，避免按钮状态竞态
       for (let i = 0; i < 5; i++) {
         await this.mcpRefreshStatus()
@@ -477,7 +490,7 @@ export const useModStore = defineStore('mods', {
     },
     async mcpStop() {
       const res = await call('mcp_stop_service')
-      if (res?.ok) toast.success('MCP 服务已停止')
+      if (res?.ok) toast.success(t('MCP 服务已停止'))
       await this.mcpRefreshStatus()
       return res
     },
@@ -489,7 +502,7 @@ export const useModStore = defineStore('mods', {
     async mcpCreateKey(name, scope) {
       const res = await call('mcp_create_key', name, scope)
       if (res?.ok) {
-        toast.success(`已创建密钥「${name}」，请立即复制保存`)
+        toast.success(t('已创建密钥「{n0}」，请立即复制保存', { n0: name }))
         await this.mcpListKeys()
         await this.mcpRefreshStatus()
       }
@@ -498,14 +511,14 @@ export const useModStore = defineStore('mods', {
     async mcpRevokeKey(id) {
       const res = await call('mcp_revoke_key', id)
       if (res?.ok) {
-        toast.success('已吊销该密钥')
+        toast.success(t('已吊销该密钥'))
         await this.mcpListKeys()
         await this.mcpRefreshStatus()
       }
       return res
     },
-    async getAudit() {
-      const res = await call('mcp_get_audit')
+    async getAudit(limit = 100, query = '') {
+      const res = await call('mcp_get_audit', limit, query)
       if (res?.items) this.audit = res.items
       return res
     },
@@ -520,6 +533,17 @@ export const useModStore = defineStore('mods', {
     // 显示名统一出口:用户别名 > 译名库 > 原名(排序页/模组页共用)
     displayOf(mod) {
       return this.userData?.[mod.packageId]?.alias?.trim() || this.nameDb[mod.packageId] || mod.name
+    },
+    // 任意 packageId 的可读名(不要求已安装):译名库 > 已装模组名 > 用户覆盖 > 裸 ID。
+    // 不兼容/依赖里常出现未安装的模组,不能只显示 packageId。
+    async nameForIds(packageIds) {
+      const ids = [...new Set((packageIds || []).filter(Boolean))]
+      if (!ids.length) return {}
+      const res = await call('mod_names_for', ids)
+      if (res?.ok && res.names) {
+        this.nameDb = { ...this.nameDb, ...res.names }
+      }
+      return res?.names || {}
     },
     async loadSettings() {
       const res = await call('get_settings')
@@ -539,7 +563,7 @@ export const useModStore = defineStore('mods', {
         await this.loadInstances()
         await this.loadLogs()
         await this.loadIssues()
-        toast.success(enabled ? '已进入调试模式：所有内容运行在调试状态' : '已退出调试模式，已恢复原环境')
+        toast.success(enabled ? t('已进入调试模式：所有内容运行在调试状态') : t('已退出调试模式，已恢复原环境'))
       } else if (res?.error) toast.error(res.error.message)
       return res
     },
@@ -550,7 +574,7 @@ export const useModStore = defineStore('mods', {
     },
     async openDevtools() {
       const res = await call('open_devtools')
-      if (res?.ok) toast.success('已打开 DevTools')
+      if (res?.ok) toast.success(t('已打开 DevTools'))
       else if (res?.error) toast.error(res.error.message)
       return res
     },
@@ -562,7 +586,7 @@ export const useModStore = defineStore('mods', {
     async addUserRule(owner, type, target, comment = '') {
       const res = await call('add_user_rule', owner, type, target, comment)
       if (res?.ok) {
-        toast.success('用户规则已保存')
+        toast.success(t('用户规则已保存'))
         await this.loadUserRules()
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -575,7 +599,7 @@ export const useModStore = defineStore('mods', {
     async removeUserRule(owner, type, target) {
       const res = await call('remove_user_rule', owner, type, target)
       if (res?.ok) {
-        toast.success('用户规则已删除')
+        toast.success(t('用户规则已删除'))
         await this.loadUserRules()
       }
       return res
@@ -591,7 +615,7 @@ export const useModStore = defineStore('mods', {
     async createInstance(name, configPath) {
       const res = await call('create_instance', name, configPath)
       if (res?.ok) {
-        toast.success(`已创建环境「${name}」`)
+        toast.success(t('已创建环境「{n0}」', { n0: name }))
         await this.loadInstances()
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -599,7 +623,7 @@ export const useModStore = defineStore('mods', {
     async deleteInstance(id) {
       const res = await call('delete_instance', id)
       if (res?.ok) {
-        toast.success('环境已删除')
+        toast.success(t('环境已删除'))
         await this.loadInstances()
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -607,7 +631,7 @@ export const useModStore = defineStore('mods', {
     async switchInstance(id) {
       const res = await call('switch_instance', id)
       if (res?.ok) {
-        toast.success('已切换环境并重新扫描')
+        toast.success(t('已切换环境并重新扫描'))
         await Promise.all([this.loadWorkspace(), this.loadIssues(), this.loadInstances()])
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -622,16 +646,16 @@ export const useModStore = defineStore('mods', {
       const res = await call('create_group', name, [...this.activeIds])
       if (res?.ok) {
         this.groups = [...this.groups, res.group]
-        toast.success(`已保存分组「${res.group.name}」（${res.group.count} 项）`)
-      } else toast.error(res?.error?.message || '保存分组失败')
+        toast.success(t('已保存分组「{n0}」（{n1} 项）', { n0: res.group.name, n1: res.group.count }))
+      } else toast.error(res?.error?.message || t('保存分组失败'))
       return res
     },
     async deleteGroup(id) {
       const res = await call('delete_group', id)
       if (res?.ok) {
         this.groups = this.groups.filter((group) => group.id !== id)
-        toast.success('分组已删除')
-      } else toast.error(res?.error?.message || '删除分组失败')
+        toast.success(t('分组已删除'))
+      } else toast.error(res?.error?.message || t('删除分组失败'))
       return res
     },
     // ---- 联锁（整组移动） ----
@@ -653,29 +677,46 @@ export const useModStore = defineStore('mods', {
     async createInterlock(name, chain) {
       const res = await call('create_interlock', name, [...chain])
       if (res?.ok) {
-        this.interlocks = [...this.interlocks, res.interlock]
-        toast.success(`已创建联锁「${res.interlock.name}」（${res.interlock.count} 项）`)
-      } else toast.error(res?.error?.message || '创建联锁失败')
+        this.interlocks = [...this.interlocks, { ...res.interlock, missing: [], replaced: [], installed_count: res.interlock.count }]
+        toast.success(t('已创建联锁「{n0}」（{n1} 项）', { n0: res.interlock.name, n1: res.interlock.count }))
+      } else toast.error(res?.error?.message || t('创建联锁失败'))
+      return res
+    },
+    async pruneInterlock(id) {
+      const res = await call('prune_interlock', id)
+      if (res?.ok) {
+        await this.loadInterlocks()
+        if (res.removed) toast.info(t('已清理失效成员，剩余不足 2 项，联锁已删除'))
+        else toast.success(t('已清理 {n0} 个失效成员', { n0: res.dropped?.length || 0 }))
+      } else toast.error(res?.error?.message || t('清理联锁失败'))
+      return res
+    },
+    async acceptInterlockSources(id) {
+      const res = await call('accept_interlock_sources', id)
+      if (res?.ok) {
+        await this.loadInterlocks()
+        toast.success(t('已确认新来源，联锁成员保持不变'))
+      } else toast.error(res?.error?.message || t('确认换源失败'))
       return res
     },
     async deleteInterlock(id) {
       const res = await call('delete_interlock', id)
       if (res?.ok) {
         this.interlocks = this.interlocks.filter((item) => item.id !== id)
-        toast.success('联锁已解除')
-      } else toast.error(res?.error?.message || '解除联锁失败')
+        toast.success(t('联锁已解除'))
+      } else toast.error(res?.error?.message || t('解除联锁失败'))
       return res
     },
     async applyGroup(id) {
       const res = await call('apply_group', id)
       if (!res?.ok) {
-        toast.error(res?.error?.message || '应用分组失败')
+        toast.error(res?.error?.message || t('应用分组失败'))
         return res
       }
       const ids = res.ids || []
       this.setMods(this.orderedMods(ids), ids)
-      toast.success(`已应用分组「${res.group.name}」：${ids.length} 项，保存后生效`)
-      if (res.missing?.length) toast.info(`有 ${res.missing.length} 个模组未安装，已跳过`)
+      toast.success(t('已应用分组「{n0}」：{n1} 项，保存后生效', { n0: res.group.name, n1: ids.length }))
+      if (res.missing?.length) toast.info(t('有 {n0} 个模组未安装，已跳过', { n0: res.missing.length }))
       return res
     },
     // ---- 临时 ----
@@ -690,8 +731,8 @@ export const useModStore = defineStore('mods', {
       const res = await call('set_temp_ids', next)
       if (res?.ok) {
         this.tempIds = res.items
-        toast.success(has ? '已取消临时标记' : '已设为临时，下次启动 RimForge 时自动移除')
-      } else toast.error('临时标记保存失败')
+        toast.success(has ? t('已取消临时标记') : t('已设为临时，下次启动 RimForge 时自动移除'))
+      } else toast.error(t('临时标记保存失败'))
       return res
     },
     // ---- 工坊浏览 ----
@@ -702,7 +743,7 @@ export const useModStore = defineStore('mods', {
     },
     async openExternal(url) {
       const res = await call('open_external', url)
-      if (!res?.ok) toast.error(res?.error?.message || '打开链接失败')
+      if (!res?.ok) toast.error(res?.error?.message || t('打开链接失败'))
       return res
     },
     // ---- 本地合集 ----
@@ -715,47 +756,47 @@ export const useModStore = defineStore('mods', {
       const res = await call('create_collection', name, description)
       if (res?.ok) {
         this.collections = [...this.collections, res.collection]
-        toast.success(`已打包合集「${res.collection.name}」（${res.collection.count} 项）`)
-      } else toast.error(res?.error?.message || '打包合集失败')
+        toast.success(t('已打包合集「{n0}」（{n1} 项）', { n0: res.collection.name, n1: res.collection.count }))
+      } else toast.error(res?.error?.message || t('打包合集失败'))
       return res
     },
     async deleteCollection(id) {
       const res = await call('delete_collection', id)
       if (res?.ok) {
         this.collections = this.collections.filter((collection) => collection.id !== id)
-        toast.success('合集已删除')
-      } else toast.error(res?.error?.message || '删除合集失败')
+        toast.success(t('合集已删除'))
+      } else toast.error(res?.error?.message || t('删除合集失败'))
       return res
     },
     async applyCollection(id) {
       const res = await call('apply_collection', id)
       if (!res?.ok) {
-        toast.error(res?.error?.message || '应用合集失败')
+        toast.error(res?.error?.message || t('应用合集失败'))
         return res
       }
       const ids = res.ids || []
       this.setMods(this.orderedMods(ids), ids)
-      toast.success(`已应用合集「${res.collection.name}」：${ids.length} 项，保存后生效`)
-      if (res.missing?.length) toast.info(`有 ${res.missing.length} 个模组未安装，已跳过`)
+      toast.success(t('已应用合集「{n0}」：{n1} 项，保存后生效', { n0: res.collection.name, n1: ids.length }))
+      if (res.missing?.length) toast.info(t('有 {n0} 个模组未安装，已跳过', { n0: res.missing.length }))
       return res
     },
     async exportCollection(id) {
       const res = await call('export_collection', id)
-      if (res?.ok) toast.success(`已导出到 ${res.path}`)
-      else toast.error(res?.error?.message || '导出失败')
+      if (res?.ok) toast.success(t('已导出到 {n0}', { n0: res.path }))
+      else toast.error(res?.error?.message || t('导出失败'))
       return res
     },
     async importCollection(text) {
       const res = await call('import_collection', text)
       if (res?.ok) {
         this.collections = [...this.collections, res.collection]
-        toast.success(`已导入合集「${res.collection.name}」（${res.collection.count} 项）`)
-      } else toast.error(res?.error?.message || '导入失败')
+        toast.success(t('已导入合集「{n0}」（{n1} 项）', { n0: res.collection.name, n1: res.collection.count }))
+      } else toast.error(res?.error?.message || t('导入失败'))
       return res
     },
     async openExportsDir() {
       const res = await call('open_exports_dir')
-      if (!res?.ok) toast.error(res?.error?.message || '无法打开导出目录')
+      if (!res?.ok) toast.error(res?.error?.message || t('无法打开导出目录'))
       return res
     },
     async makeShareCode() {
@@ -763,7 +804,7 @@ export const useModStore = defineStore('mods', {
     },    async applyShareCode(code) {
       const res = await call('apply_share_code', code)
       if (res?.ok) {
-        toast.success(`已应用分享码：${res.applied} 项${res.unknown?.length ? `，${res.unknown.length} 项未识别` : ''}`)
+        toast.success(t('已应用分享码：{n0} 项{n1}', { n0: res.applied, n1: (res.unknown?.length ? t('，{n0} 项未识别', { n0: res.unknown.length }) : '') }))
         await this.loadWorkspace()
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -851,7 +892,7 @@ export const useModStore = defineStore('mods', {
     async residueDelete(paths) {
       const res = await call('residue_delete', paths)
       if (res?.ok) {
-        toast.success(`已清理 ${res.removed.length} 个残留目录`)
+        toast.success(t('已清理 {n0} 个残留目录', { n0: res.removed.length }))
         await this.loadWorkspace()
       }
       return res
@@ -870,7 +911,7 @@ export const useModStore = defineStore('mods', {
     },
     async rulesDbUpdate() {
       const res = await call('rules_db_update')
-      if (res?.ok) toast.success(`社区规则库已更新：${res.entry_count ?? res.entries_parsed ?? 0} 条`)
+      if (res?.ok) toast.success(t('社区规则库已更新：{n0} 条', { n0: res.entry_count ?? res.entries_parsed ?? 0 }))
       else if (res?.error) toast.error(res.error.message)
       return res
     },
@@ -891,7 +932,7 @@ export const useModStore = defineStore('mods', {
       const res = await call('set_user_data', packageId, fields)
       if (res?.ok) {
         this.userData = { ...this.userData, [packageId]: res.record }
-        toast.success('已保存')
+        toast.success(t('已保存'))
       } else if (res?.error) toast.error(res.error.message)
       return res
     },
@@ -912,7 +953,7 @@ export const useModStore = defineStore('mods', {
       const res = await call('import_order_v2', fmt, text, apply)
       if (res?.ok && apply) {
         await this.loadWorkspace()
-        toast.success(`已应用 ${res.applied} 项`)
+        toast.success(t('已应用 {n0} 项', { n0: res.applied }))
       }
       return res
     },
@@ -929,7 +970,7 @@ export const useModStore = defineStore('mods', {
     // ---- 批次 G：Steam / 外部 DB / Git 源 / 实时日志 / 分享 / 实例 ----
     async workshopUpdateCheck() {
       const res = await call('workshop_update_check')
-      if (res?.ok) toast.success(`检测完成：${res.checked} 项，${res.update_count} 个有更新`)
+      if (res?.ok) toast.success(t('检测完成：{n0} 项，{n1} 个有更新', { n0: res.checked, n1: res.update_count }))
       return res
     },
     async externalDbsStatus() {
@@ -937,10 +978,12 @@ export const useModStore = defineStore('mods', {
       if (res?.items) this.externalDbs = res.items
       return res
     },
-    async externalDbUpdate(name) {
+    async externalDbUpdate(name, silent = false) {
       const res = await call('external_db_update', name)
-      if (res?.ok) toast.success(`${name} 已更新：${res.entry_count} 条`)
-      else if (res?.error) toast.error(res.error.message)
+      if (!silent) {
+        if (res?.ok) toast.success(t('{n0} 已更新：{n1} 条', { n0: name, n1: res.entry_count }))
+        else if (res?.error) toast.error(res.error.message)
+      }
       return res
     },
     async externalDbLookup(name, packageId) {
@@ -954,7 +997,7 @@ export const useModStore = defineStore('mods', {
     async gitSourceInstall(name, kind, repo, zipUrl) {
       const res = await call('git_source_install', name, kind, repo, zipUrl || '')
       if (res?.ok) {
-        toast.success(`已部署「${name}」（${res.source.resolved_tag}），重新扫描后可用`)
+        toast.success(t('已部署「{n0}」（{n1}），重新扫描后可用', { n0: name, n1: res.source.resolved_tag }))
         await this.gitSourceList()
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -969,20 +1012,20 @@ export const useModStore = defineStore('mods', {
     },
     async steamcmdDownload() {
       const res = await call('steamcmd_download')
-      if (res?.ok) toast.success('SteamCMD 已下载就绪')
+      if (res?.ok) toast.success(t('SteamCMD 已下载就绪'))
       else if (res?.error) toast.error(res.error.message)
       return res
     },
     async steamcmdDownloadItems(ids) {
       const res = await call('steamcmd_download_items', ids)
-      if (res?.ok) toast.success('SteamCMD 下载任务已执行，可导入')
+      if (res?.ok) toast.success(t('SteamCMD 下载任务已执行，可导入'))
       else if (res?.error) toast.error(res.error.message)
       return res
     },
     async steamcmdImport() {
       const res = await call('steamcmd_import')
       if (res?.ok) {
-        toast.success(`已导入 ${res.moved.length} 个工坊模组`)
+        toast.success(t('已导入 {n0} 个工坊模组', { n0: res.moved.length }))
         await this.rescan()
       }
       return res
@@ -996,7 +1039,7 @@ export const useModStore = defineStore('mods', {
     async shareLogToRentry(name) {
       const res = await call('share_log_to_rentry', name)
       if (res?.ok) {
-        toast.success(`已上传：${res.url}`)
+        toast.success(t('已上传：{n0}', { n0: res.url }))
         try { await navigator.clipboard.writeText(res.url) } catch { /* 剪贴板不可用则忽略 */ }
       } else if (res?.error) toast.error(res.error.message)
       return res
@@ -1004,25 +1047,25 @@ export const useModStore = defineStore('mods', {
     async cloneInstance(name, includeLocalMods) {
       const res = await call('clone_instance', name, !!includeLocalMods, true)
       if (res?.ok) {
-        toast.success(`已克隆环境「${name}」`)
+        toast.success(t('已克隆环境「{n0}」', { n0: name }))
         await this.loadInstances()
       } else if (res?.error) toast.error(res.error.message)
       return res
     },
     async backupData() {
       const res = await call('backup_data')
-      if (res?.ok) toast.success(`已备份到 ${res.archive}`)
+      if (res?.ok) toast.success(t('已备份到 {n0}', { n0: res.archive }))
       return res
     },
     async openLogsDir() {
       const res = await call('open_logs_dir')
-      if (!res?.ok) toast.error(res?.error?.message || '无法打开日志目录')
+      if (!res?.ok) toast.error(res?.error?.message || t('无法打开日志目录'))
       return res
     },
     async importModZip(zipPath) {
       const res = await call('import_mod_zip', zipPath)
       if (res?.ok) {
-        toast.success(`已导入 ${res.files} 个文件`)
+        toast.success(t('已导入 {n0} 个文件', { n0: res.files }))
         await this.loadWorkspace()
       } else if (res?.error) toast.error(res.error.message)
       return res

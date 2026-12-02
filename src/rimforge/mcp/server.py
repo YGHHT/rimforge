@@ -61,15 +61,22 @@ def shape_result(result: Any) -> dict[str, Any]:
     return {"value": result}
 
 
-def _tool_payload(spec_name: str, description: str, schema: dict[str, Any]) -> Any:
+def _tool_payload(spec: Any) -> Any:
     from mcp.types import Tool, ToolAnnotations
 
+    # 注解以 ToolSpec 声明为准,不靠工具名前缀猜:
+    # name-heuristic 曾把 search_mods 标成非只读、把 submit_* 标成幂等。
     annotations = ToolAnnotations(
-        read_only_hint=spec_name.startswith("get_") or spec_name.startswith("list_"),
-        destructive_hint=spec_name.startswith("apply_") or spec_name.startswith("rollback"),
-        idempotent_hint=not spec_name.startswith("apply_"),
+        read_only_hint=spec.read_only,
+        destructive_hint=spec.destructive,
+        idempotent_hint=spec.idempotent,
     )
-    return Tool(name=spec_name, description=description, input_schema=schema, annotations=annotations)
+    return Tool(
+        name=spec.name,
+        description=spec.description,
+        input_schema=spec.input_schema(),
+        annotations=annotations,
+    )
 
 
 def build_server(
@@ -93,11 +100,12 @@ def build_server(
         return scopes or frozenset({ToolScope.READ})
 
     async def on_list_tools(ctx: Any, params: Any) -> ListToolsResult:
+        # 按本次请求的 scopes 过滤(HTTP 每个 Bearer key 不同),只读 key 看不到写工具,
+        # 而不是等调用时才 FORBIDDEN。
+        scopes = _scopes()
         return ListToolsResult(
             tools=[
-                _tool_payload(spec.name, spec.description, spec.input_schema())
-                for spec in registry.list()
-                if granted_scopes is None or spec.scopes.issubset(granted_scopes)
+                _tool_payload(spec) for spec in registry.list() if spec.scopes.issubset(scopes)
             ]
         )
 
@@ -127,7 +135,14 @@ def build_server(
         finally:
             if audit_hook is not None:
                 with suppress(Exception):  # audit must never break the call path
-                    audit_hook(params.name, REQUEST_KEY.get(), started, ok, error)
+                    audit_hook(
+                        params.name,
+                        REQUEST_KEY.get(),
+                        started,
+                        ok,
+                        error,
+                        dict(params.arguments or {}),
+                    )
         payload = shape_result(result)
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
@@ -204,7 +219,11 @@ def build_http_app(
         record = keystore.verify(token)
         if record is None:
             return (None, "")
-        return (frozenset(ToolScope(item) for item in record.scopes), record.name)
+        try:
+            return (frozenset(ToolScope(item) for item in record.scopes), record.name)
+        except ValueError:
+            # 篡改过的密钥文件里出现未知 scope:整把拒绝,而不是静默升级权限
+            return (None, "")
 
     async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope.get("type") == "http" and str(scope.get("path", "")).startswith("/mcp"):

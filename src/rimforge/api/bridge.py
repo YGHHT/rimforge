@@ -64,7 +64,7 @@ from ..services.db_builder import (
     merge_databases,
 )
 from ..services.error_history import ErrorHistoryStore
-from ..services.external_dbs import ExternalDbManager
+from ..services.external_dbs import DATABASES, ExternalDbManager
 from ..services.file_search import search_mod_content
 from ..services.game_paths import GamePaths
 from ..services.game_paths import detect as detect_game_paths
@@ -237,6 +237,8 @@ class Bridge:
         self.game_version = ""
         self.scan_ignore = ScanIgnoreStore(self.root / "data" / "scan_ignore.json")
         self.keystore = KeyStore(self.root / "data" / "mcp_keys.json")
+        # 明文副本默认不落盘(只显示一次);老用户可在 MCP 设置里显式打开
+        self.keystore.keep_plaintext = bool(self.get_setting("mcp_keep_plaintext", False))
         self.mcp_events = McpEventLog()
         self.user_rules = UserRulesStore(self.root / "data" / "user_rules.json")
         self.instances = InstanceStore(self.root / "data" / "profiles.json")
@@ -454,6 +456,7 @@ class Bridge:
         "launch_args",
         "close_to_tray",
         "mcp_http_autostart",
+        "mcp_keep_plaintext",
     )
 
     def reset_settings(self) -> dict[str, Any]:
@@ -610,19 +613,32 @@ class Bridge:
         return out
 
     def _merged_rules(self, mods: dict[str, Mod] | None = None) -> dict[str, EffectiveRules]:
+        """合并规则:About 原生 < 社区规则库 < 用户自定义 < Harmony 动态。
+
+        用户自定义规则(含直接编辑 data/user_rules.json)优先级最高,覆盖规则库;
+        社区库(data/dbs/community_rules/rules.json)在原生之上、用户之下。
+        """
         mods = mods if mods is not None else self.domain_mods
         user = self._user_rule_lists()
+        try:
+            community = self.rules_db.load()
+        except Exception as exc:  # 库损坏/未安装不影响排序,只跳过这一层
+            logger.warning("社区规则库加载失败,本次排序忽略: %s", exc)
+            community = {}
         rules: dict[str, EffectiveRules] = {}
         for pid, mod in mods.items():
             lists = [rules_from_mod(mod)]
+            community_rules = community.get(pid.lower())
+            if community_rules:
+                lists.append(community_rules)
             if pid in user:
                 lists.append(user[pid])
             if pid in self._harmony_rules:
                 lists.append(self._harmony_rules[pid])
             rules[pid] = merge_rules(pid, lists)
         logger.debug(
-            "规则合并:%d 个模组(About %d 条 / 用户规则 %d 个来源 / Harmony 动态 %d 个来源)",
-            len(rules), len(mods), len(user), len(self._harmony_rules),
+            "规则合并:%d 个模组(About 原生 / 社区库 %d 个来源 / 用户规则 %d 个来源 / Harmony 动态 %d 个来源)",
+            len(rules), len(community), len(user), len(self._harmony_rules),
         )
         return rules
 
@@ -1720,6 +1736,16 @@ class Bridge:
     def apply_sort(self, sorted_ids: list[str]) -> dict[str, Any]:
         if self.order_store is None or self.snapshots is None:
             return {"ok": False, "error": {"code": "IO_ERROR", "message": "no ModsConfig.xml available"}}
+        # 清单与磁盘一致 → no-op:不写盘、不建快照。连点保存不再堆重复快照把
+        # 真正有价值的旧快照挤出环形保留(14 天/20 份);「写前强制留底」语义
+        # 只在真有写入时成立——没有写入,就没有需要回滚的状态变化
+        try:
+            current = read_mods_config(self.mods_config).active_ids
+        except RimForgeError:
+            current = []
+        if [pid.lower() for pid in sorted_ids] == current:
+            logger.info("保存跳过:启用清单与磁盘一致(%d 项),不写盘也不建快照", len(sorted_ids))
+            return {"ok": True, "unchanged": True}
         snapshot = self.snapshots.create(self.mods_config, reason="apply_sort", source="ui")
         self.order_store.write(sorted_ids)
         self._note_config_write()
@@ -2466,16 +2492,120 @@ class Bridge:
 
     # ---- interlocks (联锁) ----
 
+    @staticmethod
+    def _mod_identity(raw: dict[str, Any]) -> str:
+        """来源指纹:工坊按工坊目录 id,本地按路径。同 pid 换作者/换来源时用它识别。"""
+        source = str(raw.get("source") or "local")
+        path = str(raw.get("path") or "")
+        pid = str(raw.get("package_id") or "")
+        if source == "workshop":
+            folder = Path(path).name if path else ""
+            return f"workshop:{folder or path or pid}"
+        if source == "local":
+            return f"local:{(path or pid).lower()}"
+        return f"{source}:{pid}"
+
     def list_interlocks(self) -> dict[str, Any]:
-        return {"items": [item.to_public() for item in self.interlocks.list()]}
+        """联锁列表附带成员状态:已安装 / 缺失(被卸载) / 换源(同 pid 来源变了)。
+
+        缺失不自动删除(临时退订后重装能按原链回归);排序/拖拽本来就只按现存
+        模组计算。换源指同名不同作者复用同一 packageId(续作/搬运)或本地包换了
+        路径——游戏只认 pid,UI 必须让用户看见身份已经换了,再决定确认还是拆组。
+        """
+        items = self.interlocks.list()
+        with self.lock:
+            raws = dict(self.mods)
+        known = set(raws)
+        payload: list[dict[str, Any]] = []
+        for item in items:
+            # 老版本建的联锁没有来源指纹:首次读取时把当前来源当基线补上,
+            # 否则换源检测对存量链条永远不生效。只补能对上的成员。
+            if known and not item.sources:
+                current = {pid: self._mod_identity(raws[pid]) for pid in item.chain if pid in raws}
+                if current:
+                    item = self.interlocks.set_sources(item.id, current) or item
+                    logger.debug("联锁「%s」来源指纹已补基线(%d 项)", item.name, len(current))
+            public = item.to_public()
+            # 尚未扫描到任何模组时无法判断缺失,不要把整条链误报成失效
+            missing = [pid for pid in item.chain if pid not in known] if known else []
+            replaced: list[dict[str, str]] = []
+            if known:
+                for pid in item.chain:
+                    raw = raws.get(pid)
+                    if raw is None:
+                        continue
+                    stored = item.sources.get(pid)
+                    current = self._mod_identity(raw)
+                    if stored and stored != current:
+                        replaced.append({"package_id": pid, "from": stored, "to": current})
+            public["missing"] = missing
+            public["replaced"] = replaced
+            public["installed_count"] = len(item.chain) - len(missing)
+            payload.append(public)
+        return {"items": payload}
 
     def create_interlock(self, name: str, chain: list[str]) -> dict[str, Any]:
+        with self.lock:
+            sources: dict[str, str] = {}
+            for entry in chain:
+                pid = str(entry).strip().lower()
+                raw = self.mods.get(pid)
+                if raw is not None:
+                    sources[pid] = self._mod_identity(raw)
         try:
-            item = self.interlocks.create(name, list(chain))
+            item = self.interlocks.create(name, list(chain), sources)
         except RimForgeError as exc:
             envelope = exc.to_envelope()
             return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
         return {"ok": True, "interlock": item.to_public()}
+
+    def accept_interlock_sources(self, interlock_id: str) -> dict[str, Any]:
+        """确认换源:把链内成员的来源指纹更新为当前扫描值,之后不再报「换源」。"""
+        item = next((entry for entry in self.interlocks.list() if entry.id == interlock_id), None)
+        if item is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "联锁不存在"}}
+        with self.lock:
+            sources = {
+                pid: self._mod_identity(self.mods[pid])
+                for pid in item.chain
+                if pid in self.mods
+            }
+        updated = self.interlocks.set_sources(interlock_id, sources)
+        logger.info("联锁「%s」来源指纹已更新(%d 项)", item.name, len(sources))
+        return {
+            "ok": True,
+            "accepted": len(sources),
+            "interlock": updated.to_public() if updated is not None else None,
+        }
+
+    def prune_interlock(self, interlock_id: str) -> dict[str, Any]:
+        """把已卸载的成员移出联锁;剩余不足 2 项时整组删除(单项联锁没有意义)。"""
+        item = next((entry for entry in self.interlocks.list() if entry.id == interlock_id), None)
+        if item is None:
+            return {"ok": False, "error": {"code": "NOT_FOUND", "message": "联锁不存在"}}
+        with self.lock:
+            known = set(self.domain_mods)
+        if not known:
+            return {
+                "ok": False,
+                "error": {"code": "INVALID_ARGUMENT", "message": "尚未扫描到模组,暂不能清理"},
+            }
+        kept = [pid for pid in item.chain if pid in known]
+        dropped = [pid for pid in item.chain if pid not in known]
+        if not dropped:
+            return {"ok": True, "dropped": [], "removed": False, "interlock": item.to_public()}
+        if len(kept) < 2:
+            self.interlocks.remove(interlock_id)
+            logger.info("清理联锁「%s」:剔除 %d 个失效成员后不足 2 项,整组删除", item.name, len(dropped))
+            return {"ok": True, "dropped": dropped, "removed": True, "interlock": None}
+        updated = self.interlocks.update_chain(interlock_id, kept)
+        logger.info("清理联锁「%s」:剔除失效成员 %s", item.name, dropped)
+        return {
+            "ok": True,
+            "dropped": dropped,
+            "removed": False,
+            "interlock": updated.to_public() if updated is not None else None,
+        }
 
     def delete_interlock(self, interlock_id: str) -> dict[str, Any]:
         return {"ok": self.interlocks.remove(interlock_id)}
@@ -2521,12 +2651,45 @@ class Bridge:
 
     # ---- MCP audit ----
 
-    def audit_hook(self, tool: str, key: str, started: float, ok: bool, error: str = "") -> None:
+    def audit_hook(
+        self,
+        tool: str,
+        key: str,
+        started: float,
+        ok: bool,
+        error: str = "",
+        args: dict[str, Any] | None = None,
+    ) -> None:
         with contextlib.suppress(OSError):
-            self.audit.record(tool, key, started, ok, error)
+            self.audit.record(tool, key, started, ok, error, args)
 
-    def mcp_get_audit(self, limit: int = 20) -> dict[str, Any]:
-        return {"items": self.audit.last(limit)}
+    def mcp_get_audit(self, limit: int = 20, query: str = "") -> dict[str, Any]:
+        return {"items": self.audit.search(limit, query)}
+
+    def mcp_tool_catalog(self) -> dict[str, Any]:
+        """Permission map for the UI: every MCP tool grouped by its highest scope.
+
+        Read-only tools -> ``read``; draft submitters -> ``write``; nothing uses
+        ``admin`` today (apply/rollback live in the UI bridge), but the bucket is
+        surfaced so the boundary is visible instead of implicit.
+        """
+        registry = self.build_live_registry()
+        tiers: dict[str, list[dict[str, Any]]] = {"read": [], "write": [], "admin": []}
+        for spec in registry.list():
+            tiers[spec.tier.value].append(
+                {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "read_only": spec.read_only,
+                    "destructive": spec.destructive,
+                    "idempotent": spec.idempotent,
+                }
+            )
+        return {
+            "tiers": tiers,
+            "counts": {name: len(items) for name, items in tiers.items()},
+            "scopes": ["read", "write", "admin"],
+        }
 
     # ---- tool: file content search ----
 
@@ -2624,7 +2787,12 @@ class Bridge:
         return result
 
     def _mod_alternatives(self, package_id: str) -> list[dict[str, Any]]:
-        """use_this_instead 库命中该包时的替代建议(多候选);DB 未加载/无命中 = 空。"""
+        """use_this_instead 库命中该包时的替代建议(多候选);DB 未加载/无命中 = 空。
+
+        自指候选过滤:库里大量记录是「去工坊用同名版本」,候选就是模组自己
+        (HugsLib 条目 packageId=UnlimitedHugs.HugsLib、steamId 与自身相同)。
+        对已安装的它显示「替代建议: 自己」是纯噪声,同 packageId 或同工坊 id 跳过。
+        """
         try:
             entry = self.external_dbs.get("use_this_instead").entries_for(package_id)
         except RimForgeError:
@@ -2634,6 +2802,14 @@ class Bridge:
         candidates = entry.get("suggestions") or entry.get("alternatives") or [entry]
         if not isinstance(candidates, list):
             candidates = [candidates]
+        key = package_id.strip().lower()
+        with self.lock:
+            raw = self.mods.get(key)
+        own_workshop = ""
+        if isinstance(raw, dict) and str(raw.get("source") or "") == "workshop":
+            folder = Path(str(raw.get("path") or "")).name
+            if folder.isdigit():
+                own_workshop = folder
         items: list[dict[str, Any]] = []
         for candidate in candidates:
             if not isinstance(candidate, dict):
@@ -2652,6 +2828,13 @@ class Bridge:
                 or candidate.get("workshopId")
                 or ""
             ).strip()
+            # 候选就是这个模组本身(库里的「去工坊用同名版本」记录)→ 不是替代
+            if str(candidate.get("packageId") or "").strip().lower() == key:
+                logger.debug("替代建议自指已过滤: %s", key)
+                continue
+            if own_workshop and workshop_id == own_workshop:
+                logger.debug("替代建议同工坊 id 已过滤: %s (%s)", key, workshop_id)
+                continue
             url = str(candidate.get("url") or candidate.get("steamUrl") or "").strip()
             items.append({"name": name, "workshop_id": workshop_id, "url": url})
         return items
@@ -2987,6 +3170,7 @@ class Bridge:
             "stdio_clients": stdio_clients,
             "stdio_running": bool(stdio_clients),
             "stdio_calls": sum(int(item.get("calls") or 0) for item in stdio_clients),
+            "keep_plaintext": bool(self.keystore.keep_plaintext),
         }
 
     def _mcp_event(self, level: str, message: str) -> None:
@@ -3066,6 +3250,37 @@ class Bridge:
         with contextlib.suppress(Exception):
             self.mcp_start_service(int(self.get_setting("mcp_http_port") or 18971))
 
+    def auto_update_databases(self) -> None:
+        """桌面启动钩子:后台静默更新过期数据库(RimSort update_databases_on_startup)。
+
+        只处理 ``github``/``url`` 模式且已过期的库;``local``(用户手抄的规则)
+        与 ``none`` 一律跳过,绝不会覆盖本地文件。daemon 线程 + suppress 包裹:
+        网络慢/失败都不拖启动、不弹窗、不影响退出。ETag 命中 304 时不重下。
+        """
+        def worker() -> None:
+            for name in DATABASES:
+                try:
+                    db = self.external_dbs.get(name)
+                    if db.mode in ("none", "local"):
+                        continue
+                    if not db.needs_update():
+                        continue
+                    status = db.update()
+                    logger.info("开机静默更新数据库 %s: %s 条", name, status.entry_count)
+                except Exception as exc:  # 单个库失败不影响其他库
+                    logger.warning("开机静默更新数据库 %s 失败: %s", name, exc)
+            try:
+                if self.rules_db.mode in ("none", "local"):
+                    return
+                if not self.rules_db.needs_update():
+                    return
+                status = self.rules_db.update()
+                logger.info("开机静默更新社区规则库: %s 条", status.get("entry_count"))
+            except Exception as exc:
+                logger.warning("开机静默更新社区规则库失败: %s", exc)
+
+        threading.Thread(target=worker, name="rimforge-db-autoupdate", daemon=True).start()
+
     def shutdown(self) -> None:
         """Stop background services before the desktop process goes away.
 
@@ -3088,6 +3303,12 @@ class Bridge:
     def mcp_list_keys(self) -> dict[str, Any]:
         return {"items": [key.to_public() for key in self.keystore.list()]}
 
+    def mcp_set_keep_plaintext(self, enabled: bool = False) -> dict[str, Any]:
+        """切换"密钥明文可再次复制";关闭后只影响新密钥,已存明文不主动清除。"""
+        self.keystore.keep_plaintext = bool(enabled)
+        self.save_settings({"mcp_keep_plaintext": bool(enabled)})
+        return {"ok": True, "keep_plaintext": self.keystore.keep_plaintext}
+
     def mcp_events_list(self) -> dict[str, Any]:
         """连接层事件(Cherry Studio 连接日志语义);与工具调用审计互补。"""
         return {"items": self.mcp_events.list()}
@@ -3097,8 +3318,18 @@ class Bridge:
         return {"ok": True}
 
     def mcp_create_key(self, name: str, scope: str = "read") -> dict[str, Any]:
+        # admin 层永不签发:未知 scope 直接拒绝,别静默降级成只读
+        if scope not in ("read", "write", "read_write"):
+            return {
+                "ok": False,
+                "error": {"code": "INVALID_ARGUMENT", "message": f"scope not issuable: {scope}"},
+            }
         scopes = SCOPES_READ_WRITE if scope in ("write", "read_write") else SCOPES_READ
-        key, plaintext = self.keystore.create(name, scopes)
+        try:
+            key, plaintext = self.keystore.create(name, scopes)
+        except RimForgeError as exc:
+            envelope = exc.to_envelope()
+            return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
         return {"ok": True, "key": key.to_public(), "plaintext": plaintext}
 
     def mcp_revoke_key(self, key_id: str) -> dict[str, Any]:
@@ -3522,12 +3753,39 @@ class Bridge:
             return {"ok": False, "error": {"code": str(envelope.code), "message": envelope.message}}
         return {"ok": True, **status.to_public()}
 
-    # ---- 模组译名库(第六库 + 个人覆盖层,显示优先级:别名 > 覆盖层 > 库 > 原名) ----
+    # ---- 模组译名库(第六库 + 个人覆盖层,显示优先级:别名 > 覆盖层 > 译名库 > 工坊库 > 原名) ----
+
+    def _workshop_name_index(self) -> dict[str, str]:
+        """packageId → 工坊库模组名 反查索引(工坊库按 workshop id 索引)。
+
+        Steam 工坊库每条形如 {workshop_id: {packageid, name, authors}};不兼容/
+        依赖里常引用未安装的模组,译名库没有,但工坊库能给出官方名。建一次索引
+        缓存,用 payload 对象身份做签名(库更新后 load() 换新对象自动重建)。
+        """
+        try:
+            payload = self.external_dbs.get("workshop_db").load()
+        except RimForgeError:
+            return {}
+        cache = getattr(self, "_ws_name_index", None)
+        if cache is not None and getattr(self, "_ws_name_index_sig", None) == id(payload):
+            return cache
+        index: dict[str, str] = {}
+        for entry in payload.values():
+            if not isinstance(entry, dict):
+                continue
+            pid = str(entry.get("packageid") or entry.get("packageId") or "").strip().lower()
+            name = str(entry.get("name") or "").strip()
+            if pid and name:
+                index.setdefault(pid, name)
+        self._ws_name_index = index
+        self._ws_name_index_sig = id(payload)
+        return index
 
     def mod_names_for(self, package_ids: list[str]) -> dict[str, Any]:
         """批量译名查询;返回 {pid: 中文名},只含有结果的条目。"""
         out: dict[str, str] = {}
         db = self.external_dbs.get("mod_names")
+        workshop_index: dict[str, str] | None = None
         for package_id in package_ids or []:
             pid = str(package_id).strip()
             if not pid:
@@ -3538,6 +3796,11 @@ class Bridge:
                 continue
             entry = db.entries_for(pid.lower())
             name = str(entry.get("name") or "").strip() if isinstance(entry, dict) else ""
+            if not name:
+                # 未安装模组:译名库查不到时退回工坊库的官方名
+                if workshop_index is None:
+                    workshop_index = self._workshop_name_index()
+                name = workshop_index.get(pid.lower(), "")
             if name:
                 out[pid] = name
         return {"ok": True, "names": out}

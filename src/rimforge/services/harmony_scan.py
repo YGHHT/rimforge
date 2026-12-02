@@ -275,16 +275,22 @@ def scan_mods(mods: dict[str, Any], time_budget: float = 45.0) -> dict[str, Any]
                 },
             )
 
-    conflicts: dict[str, set[str]] = {}
+    conflicts: dict[str, dict[str, set[str]]] = {}
     for patch in patches:
         if not patch["target_method"]:
             continue
         key = f"{patch['target_type']}.{patch['target_method']}"
-        conflicts.setdefault(key, set()).add(patch["mod_id"])
+        by_mod = conflicts.setdefault(key, {})
+        by_mod.setdefault(patch["mod_id"], set()).update(patch["kinds"])
     conflict_items = [
-        {"target": target, "mods": sorted(mods)}
-        for target, mods in conflicts.items()
-        if len(mods) > 1
+        {
+            "target": target,
+            "mods": sorted(by_mod),
+            # 每家的补丁类型:两个 postfix 通常叠加执行,含 prefix/transpiler 才更值得警惕
+            "kinds": {mod_id: sorted(kinds) for mod_id, kinds in by_mod.items()},
+        }
+        for target, by_mod in conflicts.items()
+        if len(by_mod) > 1
     ]
     conflict_items.sort(key=lambda item: (-len(item["mods"]), item["target"]))
     return {

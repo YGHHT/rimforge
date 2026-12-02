@@ -1,12 +1,13 @@
 {
   "name": "rimforge-ui",
   "private": true,
-  "version": "0.9.2",
+  "version": "0.11.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "i18n:check": "node scripts/i18n-check.mjs"
   },
   "dependencies": {
     "@tanstack/vue-virtual": "^3.13.52",

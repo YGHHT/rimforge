@@ -1,6 +1,11 @@
 import { defineStore } from 'pinia'
 import { TUTORIALS } from '../lib/tutorials'
+import { LOCALE_CODES } from '../i18n'
 
+// 兼容旧存档的 zh/en 别名 + 11 个 RimSort code
+export const VALID_LOCALES = [...new Set([...LOCALE_CODES, 'zh', 'en'])]
+
+// label 保留中文原串:模块加载期 t 还没绑定 locale,渲染时再翻(见 CommandPalette)
 export const PAGES = [
   // 管理 4
   { id: 'workspace', label: '工作台', group: 'manage', icon: 'grid' },
@@ -56,7 +61,7 @@ function loadFontPx() {
 function loadLocale() {
   try {
     const value = localStorage.getItem(LOCALE_KEY)
-    return value === 'en' || value === 'zh' ? value : 'zh'
+    return VALID_LOCALES.includes(value) ? value : 'zh_CN'
   } catch {
     return 'zh'
   }
@@ -90,6 +95,8 @@ export const useUiStore = defineStore('ui', {
     // 排序页选中并滚动到该行后即清——只设 selectedModId 不够,排序页已挂载时
     // 无人监听它,点击会无声落空
     pendingLocate: null,
+    // 多目标定位(Harmony 同方法冲突的双方):排序页临时只显示这几条,保证双方同屏
+    pendingLocateMany: [],
     fontPx: loadFontPx(),
     locale: loadLocale(),
     theme: loadTheme(),
@@ -230,6 +237,15 @@ export const useUiStore = defineStore('ui', {
     locateMod(packageId) {
       this.selectedModId = packageId
       this.pendingLocate = packageId
+      this.pendingLocateMany = []
+      this.navigate('sorting')
+    },
+    locateMods(packageIds) {
+      const ids = [...new Set((packageIds || []).filter(Boolean))]
+      if (!ids.length) return
+      this.selectedModId = ids[0]
+      this.pendingLocate = null
+      this.pendingLocateMany = ids
       this.navigate('sorting')
     },
     applyFontPx() {
@@ -245,8 +261,8 @@ export const useUiStore = defineStore('ui', {
       }
     },
     setLocale(locale) {
-      if (locale !== 'zh' && locale !== 'en') return
-      this.locale = locale
+    if (!VALID_LOCALES.includes(locale)) return
+    this.locale = locale
       try {
         localStorage.setItem(LOCALE_KEY, locale)
       } catch {

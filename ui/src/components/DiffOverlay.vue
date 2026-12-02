@@ -4,14 +4,14 @@
     v-if="open && collapsed"
     type="button"
     class="fixed right-3 top-16 z-40 flex items-center gap-2 rounded-md border border-border-strong bg-bg-elevated px-2.5 py-1.5 text-[0.65rem] shadow-lg hover:border-accent-primary/60"
-    title="展开差异面板"
+    :title="t('展开差异面板')"
     @click="collapsed = false"
   >
     <span class="font-bold text-text-main">{{ title }}</span>
     <span class="text-accent-success">+{{ additions.length }}</span>
     <span class="text-accent-danger">−{{ removals.length }}</span>
     <span class="text-accent-cool">⇅{{ moves.length }}</span>
-    <span class="text-text-dim">展开</span>
+    <span class="text-text-dim">{{ t('展开') }}</span>
   </button>
   <!-- 分组/快照对比 = 右侧停靠面板(无遮罩):左侧模组详情与列表保持可见、可点;
        默认(与上次保存)仍是居中模态。差异行可点击 → 左侧详情联动。 -->
@@ -25,13 +25,13 @@
     <div :class="docked ? 'flex h-full min-h-0 w-full flex-col' : 'flex max-h-[70vh] w-[560px] flex-col rounded-md border border-border-strong bg-bg-elevated shadow-2xl'">
       <div class="flex items-center border-b border-border-base px-4 py-2.5">
         <span class="text-sm font-bold text-text-main">{{ title }}</span>
-        <span v-if="docked" class="ml-auto text-[0.6rem] text-text-subtle">点差异行 → 左侧看模组详情</span>
-        <span v-else class="ml-auto text-[0.65rem] text-text-subtle">Ctrl+D 呼出 · Esc 关闭</span>
+        <span v-if="docked" class="ml-auto text-[0.6rem] text-text-subtle">{{ t('点差异行 → 左侧看模组详情') }}</span>
+        <span v-else class="ml-auto text-[0.65rem] text-text-subtle">{{ t('Ctrl+D 呼出 · Esc 关闭') }}</span>
         <button
           v-if="docked"
           type="button"
           class="ml-2 rounded px-1.5 text-base leading-none text-text-dim hover:bg-bg-hover hover:text-text-main"
-          title="关闭对比（Esc）"
+          :title="t('关闭对比（Esc）')"
           @click="close"
         >×</button>
       </div>
@@ -48,12 +48,12 @@
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-3 text-xs">
         <p v-if="!hasChanges" class="p-4 text-center text-text-subtle">
-          {{ docked ? '当前排序与这份清单完全一致。' : '当前顺序与上次保存完全一致。' }}
+          {{ docked ? t('当前排序与这份清单完全一致。') : t('当前顺序与上次保存完全一致。') }}
         </p>
         <template v-else>
           <p v-if="additions.length && sectionVisible('added')" class="mb-1 mt-1 flex items-center text-[0.65rem] font-bold text-accent-success">
             <span v-if="!docked">{{ addSectionLabel }}（{{ additions.length }}）</span>
-            <button type="button" class="ml-auto text-[0.6rem] font-normal underline hover:no-underline" @click="toggleSection('added')">{{ allAddedSelected ? '清空选择' : '全选' }}</button>
+            <button type="button" class="ml-auto text-[0.6rem] font-normal underline hover:no-underline" @click="toggleSection('added')">{{ allAddedSelected ? t('清空选择') : t('全选') }}</button>
           </p>
           <div
             v-for="pid in additions"
@@ -74,7 +74,7 @@
           </div>
           <p v-if="removals.length && sectionVisible('removed')" class="mb-1 mt-2 flex items-center text-[0.65rem] font-bold text-accent-danger">
             <span v-if="!docked">{{ removeSectionLabel }}（{{ removals.length }}）</span>
-            <button type="button" class="ml-auto text-[0.6rem] font-normal underline hover:no-underline" @click="toggleSection('removed')">{{ allRemovedSelected ? '清空选择' : '全选' }}</button>
+            <button type="button" class="ml-auto text-[0.6rem] font-normal underline hover:no-underline" @click="toggleSection('removed')">{{ allRemovedSelected ? t('清空选择') : t('全选') }}</button>
           </p>
           <div
             v-for="pid in removals"
@@ -93,13 +93,13 @@
             />
             <span class="min-w-0 flex-1 truncate"><span class="text-accent-danger">－</span> {{ nameOf(pid) }} <span class="ml-1 font-mono text-[0.6rem] text-text-subtle">{{ pid }}</span></span>
           </div>
-          <p v-if="moves.length && !docked" class="mb-1 mt-2 text-[0.65rem] font-bold text-accent-warn">位置变化（{{ moves.length }}）</p>
+          <p v-if="moves.length && !docked" class="mb-1 mt-2 text-[0.65rem] font-bold text-accent-warn">{{ t('位置变化（') }}{{ moves.length }}）</p>
           <div
             v-for="move in moves"
             v-show="sectionVisible('moved')"
             :key="`m-${move.pid}`"
             class="mb-1 flex cursor-pointer items-center gap-2 rounded-md border border-border-base bg-bg-muted px-2 py-1.5 hover:bg-bg-hover"
-            title="点击查看该模组详情"
+            :title="t('点击查看该模组详情')"
             @click="inspect(move.pid)"
           >
             <span class="min-w-0 flex-1 truncate">{{ nameOf(move.pid) }}</span>
@@ -112,33 +112,36 @@
         </template>
       </div>
       <div class="flex items-center gap-1 border-t border-border-base px-4 py-2">
-        <span v-if="docked && selectedPids.length" class="text-[0.65rem] font-bold text-text-main">已选 {{ selectedPids.length }} 项</span>
+        <span v-if="docked && selectedPids.length" class="text-[0.65rem] font-bold text-text-main">{{ t('已选') }} {{ selectedPids.length }} {{ t('项') }}</span>
         <span v-else class="min-w-0 flex-1 truncate text-[0.65rem] text-text-subtle">{{ footerHint }}</span>
         <button
           v-if="docked && selectedPids.length"
           type="button"
           class="rounded-md bg-accent-primary/90 px-2.5 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary"
-          title="勾选项放到对方区：多启用 → 停用，缺少 → 启用（保持清单相对顺序）；快捷键回车"
+          :title="t('勾选项放到对方区：多启用 → 停用，缺少 → 启用（保持清单相对顺序）；快捷键回车')"
           @click="applySelected"
-        >放到对方区（{{ selectedPids.length }}）</button>
+        >{{ t('放到对方区（') }}{{ selectedPids.length }}）</button>
         <button
           v-if="docked"
           type="button"
           class="rounded-md bg-accent-success px-2.5 py-1 text-xs font-bold text-on-accent-success hover:bg-accent-success/90"
           :class="selectedPids.length ? '' : 'ml-auto'"
-          title="把当前启用列表写入 ModsConfig（自动快照，可回滚）"
+          :title="t('把当前启用列表写入 ModsConfig（自动快照，可回滚）')"
           @click="saveCurrent"
-        >保存当前排序</button>
-        <button type="button" class="rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="close">关闭</button>
+        >{{ t('保存当前排序') }}</button>
+        <button type="button" class="rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main" @click="close">{{ t('关闭') }}</button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { inject, computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useModStore } from '../stores/mods'
 import { useUiStore } from '../stores/ui'
+
+// i18n:统一从 main.js 注入的 t 取词(中文串直译)
+const t = inject('t', (k) => k)
 
 const props = defineProps({ open: { type: Boolean, default: false } })
 const emit = defineEmits(['update:open'])
@@ -158,26 +161,26 @@ const docked = computed(() => !!baseline.value)
 const baselineIds = computed(() =>
   baseline.value?.ids?.length ? baseline.value.ids : modStore.lastLoadedIds,
 )
-const title = computed(() => (baseline.value ? `与「${baseline.value.title}」的差异` : '与上次保存的差异'))
+const title = computed(() => (baseline.value ? t('与「{n0}」的差异', { n0: baseline.value.title }) : t('与上次保存的差异')))
 const footerHint = computed(() => {
   if (baseline.value?.kind === 'group') {
-    return '「应用」会把这份分组替换当前启用列表；这里的差异只是预览，不影响当前排序。'
+    return t('「应用」会把这份分组替换当前启用列表；这里的差异只是预览，不影响当前排序。')
   }
   if (baseline.value?.kind === 'snapshot') {
-    return '「恢复」会把当前状态先备份为安全快照；这里的差异只是预览，不影响当前排序。'
+    return t('「恢复」会把当前状态先备份为安全快照；这里的差异只是预览，不影响当前排序。')
   }
-  return '保存前请确认差异符合预期；保存会自动快照。'
+  return t('保存前请确认差异符合预期；保存会自动快照。')
 })
 
 // 区块标题随基线切换:默认(vs 上次保存)是"你改了什么";分组/快照基线是
 // "与这份清单比,多启用了什么/缺什么"——回车动作分别是停用/启用。
-const addSectionLabel = computed(() => (baseline.value ? '多启用' : '新增'))
-const removeSectionLabel = computed(() => (baseline.value ? '缺少' : '移除'))
+const addSectionLabel = computed(() => (baseline.value ? t('多启用') : t('新增')))
+const removeSectionLabel = computed(() => (baseline.value ? t('缺少') : t('移除')))
 const addRowHint = computed(() =>
-  baseline.value ? '勾选后回车/按钮 → 停用' : '点击行查看该模组详情',
+  baseline.value ? t('勾选后回车/按钮 → 停用') : t('点击行查看该模组详情'),
 )
 const removeRowHint = computed(() =>
-  baseline.value ? '勾选后回车/按钮 → 启用（保持清单相对顺序）' : '点击行查看该模组详情',
+  baseline.value ? t('勾选后回车/按钮 → 启用（保持清单相对顺序）') : t('点击行查看该模组详情'),
 )
 
 function close() {
@@ -256,16 +259,6 @@ function applySelected() {
   )
 }
 
-// 已处理的行从差异里消失,勾选状态同步清理
-watch(
-  () => [additions.value, removals.value],
-  () => {
-    selectedPids.value = selectedPids.value.filter(
-      (pid) => additionSet.value.has(pid) || removalSet.value.has(pid),
-    )
-  },
-)
-
 function isTypingTarget(target) {
   const tag = target?.tagName
   return !!target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
@@ -336,6 +329,17 @@ const moves = computed(() => {
 
 const hasChanges = computed(() => additions.value.length + removals.value.length + moves.value.length > 0)
 
+// 已处理的行从差异里消失,勾选状态同步清理
+// (必须放在 additions/removals 声明之后:watch 的 getter 在 setup 期就会求值)
+watch(
+  () => [additions.value, removals.value],
+  () => {
+    selectedPids.value = selectedPids.value.filter(
+      (pid) => additionSet.value.has(pid) || removalSet.value.has(pid),
+    )
+  },
+)
+
 // ---- 停靠面板页签:三类差异各自独立页签,不再一长列挤到底 ----
 // 居中模态(vs 上次保存)保持三段连排;勾选状态跨页签保留,底部"已选 N"汇总。
 const TAB_STYLES = {
@@ -347,7 +351,7 @@ const tabs = computed(() =>
   [
     { key: 'added', label: addSectionLabel.value, count: additions.value.length },
     { key: 'removed', label: removeSectionLabel.value, count: removals.value.length },
-    { key: 'moved', label: '位置变化', count: moves.value.length },
+    { key: 'moved', label: t('位置变化'), count: moves.value.length },
   ].filter((tab) => tab.count > 0),
 )
 
