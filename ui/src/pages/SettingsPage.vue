@@ -367,6 +367,22 @@
             <p class="mt-1 text-[0.65rem] leading-4 text-text-subtle">{{ t('RimWorld 模组管理器：排序 / 库存 / 规则 / 诊断，内置 MCP 服务供外部 AI 调用。') }}</p>
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
+            <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">{{ t('许可证') }}</p>
+            <p class="text-[0.65rem] leading-4 text-text-dim">{{ t('以 MIT 许可发布') }}</p>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                @click="openAppFile('LICENSE')"
+              ><AppIcon name="external-link" :size="12" />{{ t('查看许可证') }}</button>
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                @click="openAppFile('THIRD_PARTY_NOTICES.md')"
+              ><AppIcon name="external-link" :size="12" />{{ t('第三方许可') }}</button>
+            </div>
+          </div>
+          <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">{{ t('设计参考与致谢') }}</p>
             <ul class="space-y-0.5 text-[0.65rem] leading-4 text-text-dim">
               <li>{{ t('RimCrow（MIT）— 行为规范：规则合并链、快照三档、界面信息架构') }}</li>
@@ -425,6 +441,11 @@ function formatUpdateDate(value) {
 
 function openReleasesPage() {
   modStore.openExternal(modStore.appUpdate?.release_url || 'https://github.com/YGHHT/rimforge/releases')
+}
+
+async function openAppFile(name) {
+  const res = await call('open_app_file', name)
+  if (!res?.ok) toast.error(res?.error || t('文件未找到'))
 }
 
 async function checkUpdates() {

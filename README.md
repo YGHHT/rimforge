@@ -87,3 +87,10 @@ Windows 下窗口关闭后立即退出，5 秒看门狗兜底（WebView2 清理�
 设置 / 引导；AI 控制台、传输、数据、工具等旧页内容已并入上述页面。
 功能并集与复刻路线见 `docs/roadmap.md`；16→11 迁移对账见 `docs/pages-spec.md`；
 第三方声明见 `THIRD_PARTY_NOTICES.md`。
+
+## 许可
+
+RimForge 本体以 **MIT License** 发布，完整文本见根目录 `LICENSE`。
+
+第三方组件与参考项目的许可、授权范围见 `THIRD_PARTY_NOTICES.md`；
+许可全文存放在 `docs/licenses/`，并随安装包分发到安装目录下的 `licenses/`。

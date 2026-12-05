@@ -1,7 +1,15 @@
-# 授权原件存档
+# 授权与许可原件存档
 
 第三方项目授权（超出其开源许可范围的复用许可）的原件存放在本目录，
 供 THIRD_PARTY_NOTICES.md 与 docs/roadmap.md「复刻来源与许可策略」引用。
+
+## 已存档许可全文
+
+- `RimCrow-MIT.txt`：RimCrow 的 MIT 许可全文（移植前端组件必须随包保留）。
+- `BetterModSort-Apache-2.0.txt`：Apache License 2.0 官方全文。
+
+RimForge 自身许可见仓库根目录 `LICENSE`（MIT）；安装包会把本目录整体装到
+`{app}\licenses\`。
 
 ## 待存档
 

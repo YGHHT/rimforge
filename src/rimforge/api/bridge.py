@@ -814,6 +814,22 @@ class Bridge:
             time.sleep(0.5)
         os._exit(0)
 
+    def open_app_file(self, name: str) -> dict[str, Any]:
+        """打开安装目录内的许可/声明文件；只允许白名单，不接受任意路径。"""
+        files = {
+            "LICENSE": self.root / "LICENSE",
+            "THIRD_PARTY_NOTICES.md": self.root / "THIRD_PARTY_NOTICES.md",
+        }
+        target = files.get(str(name))
+        if target is None or not target.exists():
+            return {"ok": False, "error": "not found"}
+        if sys.platform == "win32":
+            # LICENSE 无扩展名，shell 关联会弹「打开方式」；记事本永远可用
+            subprocess.Popen(["notepad.exe", str(target)])
+        else:
+            webbrowser.open(target.as_uri())
+        return {"ok": True, "path": str(target)}
+
     def path_info(self) -> dict[str, Any]:
         if self.paths is None:
             return {"found": False, "config_exists": False}

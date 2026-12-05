@@ -1582,5 +1582,10 @@
   "当前版本": "Version actuelle",
   "发现新版本 v{n0}，可在 设置 → 关于 中更新": "Nouvelle version v{n0} disponible ; mettez à jour dans Paramètres → À propos",
   "软件更新": "Mise à jour logicielle",
-  "更新失败：{n0}": "Échec de la mise à jour : {n0}"
+  "更新失败：{n0}": "Échec de la mise à jour : {n0}",
+  "许可证": "Licence",
+  "查看许可证": "Voir la licence",
+  "第三方许可": "Licences tierces",
+  "以 MIT 许可发布": "Publié sous licence MIT",
+  "文件未找到": "Fichier introuvable"
 }

@@ -8,6 +8,7 @@ RimForge 以行为复刻方式参考了以下项目。本文件声明其许可�
 - 使用范围：错误归因（堆栈 → DLL 程序集 → 模组映射）与错误历史统计的行为语义，
   以 Python 重新实现于 `src/rimforge/services/logs/`；未复制其源码。
 - 许可：Apache License 2.0（http://www.apache.org/licenses/LICENSE-2.0）
+- 许可全文：`docs/licenses/BetterModSort-Apache-2.0.txt`
 
 ## RimCrow (MIT License)
 
@@ -24,6 +25,7 @@ RimForge 以行为复刻方式参考了以下项目。本文件声明其许可�
   按 RimForge 色板与 token 适配，去 i18n 依赖，落点写回由 SortingPage
   既有 store 语义完成）。
 - 许可：MIT License（Copyright (c) RimCrow contributors）
+- 许可全文：`docs/licenses/RimCrow-MIT.txt`
 
 ## lucide (ISC License)
 
@@ -68,3 +70,12 @@ RimForge 以行为复刻方式参考了以下项目。本文件声明其许可�
 - 来源：dnfile（Python .NET PE/metadata parser）
 - 使用范围：Harmony 补丁内省的只读元数据解析依赖。
 - 许可：MIT License
+
+## 许可证全文与分发
+
+- RimForge 本体：MIT License，全文见仓库根目录 `LICENSE`。
+- 第三方许可全文：`docs/licenses/`（RimCrow MIT、BetterModSort Apache-2.0）。
+- 安装包会把 `LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `licenses/` 一并装到安装目录；
+  应用内「设置 → 关于 → 许可证」可直接打开这两份文件。
+- GPL-3.0 项目（RimSort / RimStack / RimModManager）仅作行为与格式参考，**未分发其源码**；
+  RimSort 图标资产按项目方单独授权使用，不改变 RimForge 自身的 MIT 许可。

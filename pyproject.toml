@@ -5,6 +5,7 @@ description = "RimWorld mod manager with a first-class MCP tool layer"
 readme = "README.md"
 requires-python = ">=3.13,<3.15"
 license = { text = "MIT" }
+license-files = ["LICENSE"]
 dependencies = [
     "dnfile>=0.18",
     "nuitka>=4.3.1",
