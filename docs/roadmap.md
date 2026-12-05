@@ -149,7 +149,10 @@ UI 定稿后再做）。条目出处与验收见 `mcp-sort-transfer.md` §3/§5/
   源码 `MpCompatFor` 注解扫描；排序页行内 MP 徽标；设置开关默认关，Multiplayer 未装时不打扰。
 - **工坊 DB 构建器**：`services/db_builder.py`——compare（依赖差异报告）/ merge（递归更新 +
   RimSort 例外键整键替换）/ build（从已装工坊模组构建草稿），输出到 data/exports/。
-- **明确暂不接入**：应用自更新（发布渠道未定）、Git 来源更新检测（用户决策 2026-11）。
+- **应用自更新**：`services/app_update.py`——GitHub Releases 检查（tag 比较含预发布段）、
+  安装包下载（size + sha256 digest 校验）、Inno Setup 静默安装（`/SILENT /CLOSEAPPLICATIONS`）；
+  设置 → 关于可手动检查，启动时按 `auto_update_check` 自动检查并给可点提示。
+- **明确暂不接入**：Git 来源更新检测（用户决策 2026-11）。
 - **清理**：zh.js 三处过期「待接入」文案修正；旧 texture_opt_log.json 迁移遗留删除。
 
 ## 已知边界（语义等价替代）

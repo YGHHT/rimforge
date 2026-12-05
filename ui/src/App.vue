@@ -26,6 +26,7 @@
 import { inject, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useUiStore, PAGES, VALID_LOCALES } from './stores/ui'
 import { useModStore } from './stores/mods'
+import { toast } from './lib/toast'
 import AppHeader from './components/AppHeader.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import AppFooter from './components/AppFooter.vue'
@@ -176,6 +177,25 @@ onMounted(async () => {
   ui.hydrateTutorialOrigin(modStore.settings?.tutorial_origin)
   // 首次安装：未检测到游戏时自动弹出路径配置（主页）
   await modStore.loadMeta()
+  // 启动自动检查应用更新（设置里可关）：有新版给一条可点提示，不打断首启流程
+  if (modStore.settings?.auto_update_check !== false) {
+    setTimeout(async () => {
+      const info = await modStore.checkAppUpdate()
+      if (!info?.ok || !info.is_newer) return
+      toast.action(
+        t('发现新版本 v{n0}，可在 设置 → 关于 中更新', { n0: info.latest }),
+        {
+          label: t('查看'),
+          run: () => {
+            ui.navigate('settings')
+            ui.settingsTab = 'about'
+          },
+        },
+        8000,
+        'info',
+      )
+    }, 4000)
+  }
   if (modStore.isLive) {
     // 路径已接入 → 首启无记录则弹 firststeps(§14 触发链)
     setTimeout(() => ui.checkFirstSteps(), 600)

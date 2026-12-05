@@ -33,7 +33,12 @@
             </select>
           </div>
           <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
-            <input type="checkbox" disabled class="accent-accent-primary" />
+            <input
+              type="checkbox"
+              class="accent-accent-primary"
+              :checked="modStore.settings?.auto_update_check !== false"
+              @change="modStore.saveSetting('auto_update_check', $event.target.checked)"
+            />
             {{ t('settings.general.checkUpdate') }}
           </label>
           <label class="flex items-center gap-2 rounded-md border border-border-base bg-bg-muted p-3 text-text-dim">
@@ -314,12 +319,48 @@
         <div v-else-if="ui.settingsTab === 'about'" class="space-y-2 text-xs">
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="mb-1 text-[0.65rem] font-bold text-text-subtle">{{ t('应用更新') }}</p>
-            <p class="text-[0.65rem] leading-4 text-text-subtle">{{ t('检查新版本、下载与安装将在发布渠道接入后开放。') }}</p>
-            <button
-              type="button"
-              disabled
-              class="mt-2 flex cursor-not-allowed items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-disabled"
-            ><AppIcon name="refresh" :size="12" />{{ t('检查更新') }}</button>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[0.65rem] text-text-subtle">{{ t('当前版本') }} v{{ modStore.meta?.version || '0.11.0' }}</span>
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="checking"
+                @click="checkUpdates"
+              ><AppIcon name="refresh" :size="12" :class="checking ? 'animate-spin' : ''" />{{ checking ? t('正在检查更新…') : t('检查更新') }}</button>
+              <button
+                v-if="updateError"
+                type="button"
+                class="flex items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-subtle hover:bg-bg-hover hover:text-text-main"
+                @click="openReleasesPage"
+              ><AppIcon name="external-link" :size="12" />{{ t('打开发布页') }}</button>
+            </div>
+            <p v-if="updateError" class="mt-2 rounded bg-accent-danger/10 px-2 py-1 text-[0.65rem] leading-4 text-accent-danger">{{ t('检查更新失败：{n0}', { n0: updateError }) }}</p>
+            <template v-else-if="modStore.appUpdate?.ok">
+              <template v-if="modStore.appUpdate.is_newer">
+                <p class="mt-2 text-[0.65rem] font-bold text-accent-primary">{{ t('发现新版本 v{n0}', { n0: modStore.appUpdate.latest }) }}</p>
+                <p v-if="modStore.appUpdate.published_at" class="text-[0.6rem] text-text-subtle">{{ t('发布日期：{n0}', { n0: formatUpdateDate(modStore.appUpdate.published_at) }) }}</p>
+                <details v-if="modStore.appUpdate.notes" class="mt-1">
+                  <summary class="cursor-pointer text-[0.65rem] text-text-dim">{{ t('更新内容') }}</summary>
+                  <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-bg-inset p-2 text-[0.6rem] leading-4 text-text-dim">{{ modStore.appUpdate.notes }}</pre>
+                </details>
+                <button
+                  v-if="modStore.appUpdate.asset"
+                  type="button"
+                  class="mt-2 flex items-center gap-1 rounded-md bg-accent-primary/90 px-2.5 py-1 text-xs font-bold text-on-accent-primary hover:bg-accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="downloading"
+                  @click="downloadAndInstall"
+                ><AppIcon name="download" :size="12" />{{ downloading ? t('正在下载安装包…') : t('下载并安装') }}</button>
+                <button
+                  v-else
+                  type="button"
+                  class="mt-2 flex items-center gap-1 rounded-md bg-bg-inset px-2.5 py-1 text-xs font-bold text-text-dim hover:bg-bg-hover hover:text-text-main"
+                  @click="openReleasesPage"
+                ><AppIcon name="external-link" :size="12" />{{ t('打开发布页') }}</button>
+                <p v-if="downloading" class="mt-1 text-[0.6rem] leading-4 text-text-subtle">{{ t('正在启动安装器，应用即将退出…') }}</p>
+                <p v-if="actionError" class="mt-1 text-[0.6rem] leading-4 text-accent-danger">{{ t('更新失败：{n0}', { n0: actionError }) }}</p>
+              </template>
+              <p v-else class="mt-2 text-[0.65rem] text-accent-success">{{ t('已是最新版本（v{n0}）', { n0: modStore.appUpdate.current }) }}</p>
+            </template>
           </div>
           <div class="rounded-md border border-border-base bg-bg-muted p-3">
             <p class="text-sm font-bold text-text-main">RimForge <span class="font-mono text-[0.65rem] text-text-subtle">v{{ modStore.meta?.version || '0.1.0' }}</span></p>
@@ -369,6 +410,46 @@ function onLocaleChange(event) {
   ui.setLocale(value)
   // 同步到后端 settings.json，跨重装保持
   modStore.saveSetting('locale', value)
+}
+
+// ---- 应用自更新（设置 → 关于） ----
+const checking = ref(false)
+const downloading = ref(false)
+const updateError = ref('')
+const actionError = ref('')
+
+function formatUpdateDate(value) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleDateString()
+}
+
+function openReleasesPage() {
+  modStore.openExternal(modStore.appUpdate?.release_url || 'https://github.com/YGHHT/rimforge/releases')
+}
+
+async function checkUpdates() {
+  checking.value = true
+  updateError.value = ''
+  actionError.value = ''
+  const res = await modStore.checkAppUpdate(true)
+  checking.value = false
+  if (!res?.ok) updateError.value = res?.error || 'unknown error'
+}
+
+async function downloadAndInstall() {
+  downloading.value = true
+  actionError.value = ''
+  const downloaded = await modStore.downloadAppUpdate()
+  if (!downloaded?.ok) {
+    downloading.value = false
+    actionError.value = downloaded?.error || 'download failed'
+    return
+  }
+  const installed = await modStore.installAppUpdate()
+  if (!installed?.ok) {
+    downloading.value = false
+    actionError.value = installed?.error || 'install failed'
+  }
 }
 
 watch(() => ui.pendingParams, (p) => { if (p) applyPendingParams() })

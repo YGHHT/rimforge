@@ -348,13 +348,13 @@ RimWorld .rml / RC- 分享码 / 纯文本等十格式全认)。导出仅保留�
 
 | 页签 | 组件 | 行为 |
 | --- | --- | --- |
-| 常规 | 语言下拉(中/英);启动检查更新(禁用待接入);启动自动扫描复选 | `saveSetting` |
+| 常规 | 语言下拉(11 语种);启动自动检查更新复选(`auto_update_check`,默认开);启动自动扫描复选 | `saveSetting` |
 | 外观 | 字号按钮组(小/标准/大/特大/特大22);主题按钮组(色卡预览:深色默认/赛博[致敬 RC]);密度待接入;**色板 v1 不做自定义**——语义色走 theme.css 令牌集中定义(见 §15) | `ui.setFontPx/setTheme` |
 | 游戏路径 | 状态徽标(已接入/未检测到)+ 调试模式徽标 + 扫描计数;四个路径输入(游戏目录[必填]/ModsConfig.xml/本地 Mods/工坊目录)+ 启动器显示 + 「保存并重新检测」「恢复自动检测」+ 填写说明 | `apply_paths` |
 | 排序 | 默认排序策略下拉(**v1 仅加权拓扑[推荐]/字母序**——classic/edge-enhanced I 批落地后才出现,**不出现禁用项**);tier 设置(I 批占位)、宽松互斥开关(J 批占位)——**未落地前不渲染,不是灰的**;三层规则合并说明改**只读** + 「去规则页调整」跳转(优先级在规则页链上直调,§4);页签内允许滚动但内容 ≤5 行,常用跳转不推出首屏 | `sort_strategy` |
 | 环境 | `InstancesPanel`:数量 + 模式徽标 + 说明(调试环境 data/ModsConfig.xml,不可删);环境卡:名称 + 「本地测试」徽标 + 使用中徽标 + ModsConfig 路径 + 删除 | `list/create/delete/switch_instance` |
 | 高级 | 数据目录说明;**调试模式开关**(状态徽标「调试状态运行中/未开启」+「打开调试文件夹」+ 叠加语义说明) | `set_debug_mode` / `open_debug_folder` |
-| 关于 | 应用更新(禁用待接入);版本号;设计参考致谢(RimCrow 行为规范/RimSort 格式语义/BMS 归因模式) | |
+| 关于 | 软件更新(当前版本 + 检查更新 + 新版信息/更新内容 + 下载并安装 + 打开发布页);版本号;设计参考致谢(RimCrow 行为规范/RimSort 格式语义/BMS 归因模式) | `app_update_check/download/install`;GitHub Releases `YGHHT/rimforge`,资产 `RimForge-*-Setup.exe` |
 | MCP | `McpSettings` 六段:①服务开关(HTTP 启动/停止 + 端口 1024-65535 + 运行地址,仅绑 127.0.0.1,无密钥时匿名只读;**stdio 独立进程,不受 HTTP 开关影响,显示客户端 PID/最近活动/累计调用**;「退出 RimForge 时结束后台 stdio 进程」默认开)②客户端密钥(名称+作用域只读/读写 → 新建;默认密钥只显示一次,「允许再次复制(明文落盘)」开关默认关;密钥表:名称/作用域/创建/最近使用/吊销[60s 倒计时后物理删除])③工具与权限(按 read/write/admin 三层列工具名录与计数,数据来自 `mcp_tool_catalog`;admin 为保留层,仅 UI bridge,密钥不签发)④客户端配置片段(密钥输入/新建后自动带入 + Claude Desktop stdio / Cursor / Cherry Studio / VS Code / Claude Code,各自 schema 与 Bearer 头,一键复制;详见 `docs/mcp-client-setup.md`)⑤连接日志(最近 200 条)⑥调用审计(最近 100 条,后端环形保留 500;时间/工具/客户端/耗时/结果,可按客户端或工具过滤,入参悬停可见) | `mcp_start/stop/create_key/set_keep_plaintext/list_keys/revoke/get_audit/tool_catalog`;stdio 心跳 `data/mcp_stdio/*.json` + `%LOCALAPPDATA%\RimForge\mcp_stdio`;GUI 退出时按设置结束本安装目录的 `serve-mcp` |
 
 **待办(排序需求 R10/R13)**:排序策略下拉扩展;来源优先级;宽松互斥开关;tier 设置。

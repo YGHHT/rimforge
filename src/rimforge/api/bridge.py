@@ -55,6 +55,7 @@ from ..mcp.stdio_status import read_clients as read_stdio_clients
 from ..mcp.stdio_status import stop_clients as stop_stdio_clients
 from ..services import instance_ops
 from ..services.alias_drafts import AliasDraftStore
+from ..services.app_update import RELEASE_PAGE, AppUpdater
 from ..services.audit import AuditStore
 from ..services.collections import CollectionMod, CollectionStore
 from ..services.db_builder import (
@@ -246,6 +247,10 @@ class Bridge:
         self.interlocks = InterlockStore(self.root / "data" / "interlocks.json")
         self.collections = CollectionStore(self.root / "data" / "collections.json")
         self.audit = AuditStore(self.root / "data" / "mcp_audit.json")
+        self.updater = AppUpdater(self.root / "data")
+        self._update_installer = ""
+        # 桌面壳注入 window.destroy;更新安装后用它正常退出(托盘/后台线程一并收尾)
+        self.quit_callback: Any = None
         self.rules_db = RulesDbService(self.root / "data")
         self.user_data = UserDataStore(self.root / "data" / "user_data.json")
         self.error_history = ErrorHistoryStore(self.root / "data" / "logs" / "error_history.jsonl")
@@ -445,6 +450,7 @@ class Bridge:
     # 否则一次误点就要重新接入游戏、重建环境。
     RESETTABLE_KEYS = (
         "auto_scan",
+        "auto_update_check",
         "sort_strategy",
         "tier_zero_extra",
         "language_packs_follow_targets",
@@ -750,6 +756,63 @@ class Bridge:
             "paths": self.path_info(),
             "temp_ids": [str(pid) for pid in (self.get_setting("temp_ids") or [])],
         }
+
+    # ---- app self-update ----
+
+    def app_update_check(self, force: bool = False) -> dict[str, Any]:
+        """检查 GitHub Releases；网络失败也返回结构化结果，前端直接展示。"""
+        try:
+            info = self.updater.check(force=bool(force))
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": str(exc),
+                "current": __version__,
+                "release_url": RELEASE_PAGE,
+            }
+        return {"ok": True, **info}
+
+    def app_update_download(self) -> dict[str, Any]:
+        try:
+            info = self.updater.check()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if not info.get("is_newer"):
+            return {"ok": False, "error": "already up to date"}
+        asset = info.get("asset")
+        if not asset or not asset.get("url"):
+            return {"ok": False, "error": "release has no installer asset"}
+        try:
+            result = self.updater.download(asset)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        self._update_installer = str(result.get("path") or "")
+        return {"ok": True, **result}
+
+    def app_update_install(self) -> dict[str, Any]:
+        path = self._update_installer
+        if not path or not Path(path).exists():
+            return {"ok": False, "error": "installer not downloaded"}
+        try:
+            self.updater.install(path)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        threading.Thread(
+            target=self._exit_for_update, name="rimforge-update-exit", daemon=True
+        ).start()
+        return {"ok": True, "installer": path}
+
+    def _exit_for_update(self) -> None:
+        # 给安装器一点时间接管文件句柄，再走正常关闭路径（停 MCP / 日志 tail / 托盘）
+        time.sleep(1.5)
+        with contextlib.suppress(Exception):
+            self.shutdown()
+        callback = self.quit_callback
+        if callback is not None:
+            with contextlib.suppress(Exception):
+                callback()
+            time.sleep(0.5)
+        os._exit(0)
 
     def path_info(self) -> dict[str, Any]:
         if self.paths is None:

@@ -3,7 +3,7 @@
 ; Requires ..\dist\RimForge.exe (PyInstaller onefile build).
 
 #define MyAppName "RimForge"
-#define MyAppVersion "0.11.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "RimForge"
 #define MyAppExeName "RimForge.exe"
 #define MyAppId "{{8E4C1E7A-5D3B-4C2A-9F61-7B2D4A6C1E90}"

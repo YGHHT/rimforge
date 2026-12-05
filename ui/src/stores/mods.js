@@ -27,6 +27,7 @@ export const useModStore = defineStore('mods', {
     mcp: {},
     mcpKeys: [],
     settings: {},
+    appUpdate: null, // 最近一次 GitHub Releases 检查结果
     userRules: [],
     instances: [],
     activeInstanceId: null,
@@ -554,6 +555,17 @@ export const useModStore = defineStore('mods', {
       const res = await call('save_settings', { [key]: value })
       if (res?.settings) this.settings = res.settings
       return res
+    },
+    async checkAppUpdate(force = false) {
+      const res = await call('app_update_check', force)
+      this.appUpdate = res || { ok: false, error: 'no response' }
+      return this.appUpdate
+    },
+    async downloadAppUpdate() {
+      return call('app_update_download')
+    },
+    async installAppUpdate() {
+      return call('app_update_install')
     },
     async setDebugMode(enabled) {
       const res = await call('set_debug_mode', enabled)

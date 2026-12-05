@@ -100,7 +100,7 @@
               </button>
             </div>
             <div class="flex items-start gap-1.5">
-              <p class="min-w-0 flex-1 text-sm font-bold leading-5 text-text-main">{{ selectedMod.name }}</p>
+              <p class="min-w-0 flex-1 text-sm font-bold leading-5" :class="severityOf(selectedMod) === 'error' ? 'text-accent-danger' : 'text-text-main'">{{ selectedMod.name }}</p>
               <span
                 v-if="positionOf(selectedMod.packageId)"
                 class="shrink-0 rounded bg-bg-muted px-1 py-0.5 font-mono text-[0.55rem] text-text-subtle tabular-nums"
@@ -350,7 +350,7 @@
               >
                 <span class="cursor-grab select-none text-text-subtle" :title="t('sortingPage.dragSort')">⠿</span>
                 <RsIcon :name="sourceIconOf(mod)" :size="14" :title="sourceLabelOf(mod)" />
-                <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
+                <span class="min-w-0 flex-1 truncate font-semibold" :class="severityOf(mod) === 'error' ? 'text-accent-danger' : ''">{{ aliasOf(mod) }}</span>
             <span
               v-if="lpBadgeOf(mod.packageId)"
               class="flex max-w-[9rem] shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"
@@ -541,7 +541,7 @@
                   <span class="cursor-grab select-none text-text-subtle" :title="t('sortingPage.dragSort')">⠿</span>
                   <RsIcon :name="sourceIconOf(mod)" :size="14" :title="sourceLabelOf(mod)" />
               <span class="w-7 text-right font-mono text-text-subtle tabular-nums">{{ positionOf(mod.packageId) }}</span>
-              <span class="min-w-0 flex-1 truncate font-semibold">{{ aliasOf(mod) }}</span>
+              <span class="min-w-0 flex-1 truncate font-semibold" :class="severityOf(mod) === 'error' ? 'text-accent-danger' : ''">{{ aliasOf(mod) }}</span>
               <span
                 v-if="lpBadgeOf(mod.packageId)"
                 class="flex max-w-[9rem] shrink-0 items-center gap-0.5 rounded bg-accent-primary/15 px-1 text-[0.55rem] font-bold text-accent-primary"

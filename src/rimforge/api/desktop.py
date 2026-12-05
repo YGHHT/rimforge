@@ -132,6 +132,8 @@ def run_desktop(debug: bool = False) -> int:
             _force_exit()
 
     if window is not None:
+        # 自更新安装后由 bridge 调用：正常走窗口关闭 → 停后台 → 进程退出
+        bridge.quit_callback = window.destroy
         window.events.closing += _on_closing
         window.events.closed += _on_closed
 

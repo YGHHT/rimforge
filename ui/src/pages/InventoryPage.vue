@@ -143,7 +143,7 @@
                 @dblclick="ui.locateMod(mod.packageId)"
               >
                 <div class="flex items-center gap-1.5">
-                  <p class="min-w-0 flex-1 truncate text-xs font-bold text-text-main" :title="mod.name">{{ modStore.displayOf(mod) }}</p>
+                  <p class="min-w-0 flex-1 truncate text-xs font-bold" :class="mod.errorCount ? 'text-accent-danger' : 'text-text-main'" :title="mod.name">{{ modStore.displayOf(mod) }}</p>
                   <span class="rounded px-1 text-[0.6rem]" :class="sourceClass(mod.source)">{{ sourceLabel(mod.source) }}</span>
                   <span v-if="modStore.categories[mod.packageId]" class="rounded bg-bg-active px-1 text-[0.55rem] text-text-subtle">{{ modStore.categories[mod.packageId].label }}</span>
                 </div>
@@ -390,7 +390,7 @@
                   {{ previewLoading ? t('加载预览…') : (previewNote || t('无预览图')) }}
                 </div>
               </div>
-              <h3 class="mb-1 text-sm font-bold text-text-main">{{ selectedMod.name }}</h3>
+              <h3 class="mb-1 text-sm font-bold" :class="selectedMod.errorCount ? 'text-accent-danger' : 'text-text-main'">{{ selectedMod.name }}</h3>
               <p class="mb-3 break-all font-mono text-[0.65rem] text-text-subtle select-text" :title="t('点击可选中复制')">{{ selectedMod.packageId }}</p>
               <dl class="space-y-1.5">
                 <div class="flex"><dt class="w-14 shrink-0 text-text-subtle">{{ t('作者') }}</dt><dd class="min-w-0 break-all">{{ selectedMod.author || '—' }}</dd></div>
